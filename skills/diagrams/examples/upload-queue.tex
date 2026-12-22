@@ -1,0 +1,20 @@
+\documentclass[tikz, border=16bp]{standalone}
+\usepackage{figstyle}
+\begin{document}
+\begin{tikzpicture}
+\node[pill]             (user)   at (0,0)  {投稿者};
+\node[card]             (api)    at (1,0)  {受付 API};
+\node[queue, blue-main] (queue)  at (2,0)  {変換待ち};
+\node[card]             (worker) at (3,0)  {動画の変換};
+\node[database]         (store)  at (2,-1) {動画の保存先};
+\node[area=サーバー側, fit=(api)(queue)(worker)(store)] {};
+
+\draw[flow] (user) -- node {投稿} (api);
+\draw[flow, async, blue-main] (api) -- node {依頼} (queue);
+\draw[flow, async, blue-main] (queue) -- node {取り出す} (worker);
+\draw[flow] (api) |- node[pos=0.25] {元の動画} (store);
+\draw[flow] (worker) |- node[pos=0.25, swap] {変換後} (store);
+
+\figlegend{flow/終わるまで待つ, {flow, async}/待たない}
+\end{tikzpicture}
+\end{document}

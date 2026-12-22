@@ -1,0 +1,60 @@
+FROM docker.io/library/ubuntu:26.04
+
+ENV DEBIAN_FRONTEND=noninteractive
+
+# TeX Live は、日付を固定した配布元から入れる。いつ作っても同じ版になり、図の仕上がりが変わらない。
+# 文書とソースは入れない。新しい版に替えるときは、下の日付だけを書き換える。
+ARG TEXLIVE_DATE=2026/12/18
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends ca-certificates curl fontconfig perl unzip \
+  && rm -rf /var/lib/apt/lists/* \
+  && repository="https://texlive.info/tlnet-archive/${TEXLIVE_DATE}/tlnet" \
+  && mkdir /tmp/texlive \
+  && curl -fsSL "${repository}/install-tl-unx.tar.gz" | tar -xz --strip-components=1 -C /tmp/texlive \
+  && printf '%s\n' \
+    'selected_scheme scheme-minimal' \
+    'TEXDIR /usr/local/texlive' \
+    'collection-latexextra 1' \
+    'collection-latexrecommended 1' \
+    'collection-luatex 1' \
+    'collection-mathscience 1' \
+    'collection-pictures 1' \
+    'option_doc 0' \
+    'option_src 0' \
+    > /tmp/texlive/figure.profile \
+  && /tmp/texlive/install-tl -no-interaction -profile /tmp/texlive/figure.profile -repository "${repository}" \
+  && rm -rf /tmp/texlive
+
+# 上のまとまりに含まれないパッケージ。図に必要なものが増えたら、ここに足す。
+# haranoaji は、図では使わないが、luatexja が起動時に読み込む。
+RUN /usr/local/texlive/bin/*/tlmgr install haranoaji latexmk lete-sans-math luatexja \
+  && /usr/local/texlive/bin/*/tlmgr path add
+
+# 数式に使う Noto Sans Math を入れる。zip には同じ字体が何通りか入っているので、1 つだけを取り出す。
+ARG NOTO_SANS_MATH_VERSION=3.000
+RUN curl -fsSL -o /tmp/noto.zip \
+    "https://github.com/notofonts/math/releases/download/NotoSansMath-v${NOTO_SANS_MATH_VERSION}/NotoSansMath-v${NOTO_SANS_MATH_VERSION}.zip" \
+  && unzip -q -j /tmp/noto.zip NotoSansMath/hinted/ttf/NotoSansMath-Regular.ttf -d /usr/local/share/fonts/noto \
+  && rm /tmp/noto.zip
+
+# Tsubura フォントの全書体を入れる。新しい版に替えるときは、下の番号だけを書き換える。
+# URL の {Sans,Mono} などは curl が展開し、全組み合わせの zip を順に取得する。
+ARG TSUBURA_FONTS_VERSION=1.400
+RUN curl -fsSL --fail-early --create-dirs --output-dir /tmp/tsubura --remote-name-all \
+    "https://github.com/sakikuroe/tsubura-fonts/releases/download/v${TSUBURA_FONTS_VERSION}/Tsubura{Sans,Mono}-R{00,20,30,40,50,100}-${TSUBURA_FONTS_VERSION}.zip" \
+  && unzip -q -j -o '/tmp/tsubura/*.zip' -d /usr/local/share/fonts/tsubura \
+  && fc-cache -f \
+  && rm -rf /tmp/tsubura
+
+# LuaLaTeX は、初めて使うフォントの読み込みに時間がかかる。結果を先に作り、毎回の待ち時間をなくす。
+RUN mkdir /tmp/warm && cd /tmp/warm \
+  && printf '%s\n' \
+    '\documentclass{article}' \
+    '\usepackage{luatexja-fontspec,unicode-math}' \
+    '\setmainfont{Tsubura Sans R00}\setmonofont{Tsubura Mono R20}' \
+    '\setmainjfont{Tsubura Sans R00}\setmonojfont{Tsubura Mono R20}' \
+    '\setmathfont{Noto Sans Math}\setmathfont{LeteSansMath.otf}[range=cal]' \
+    '\begin{document}あa\textbf{あa}\texttt{あa\textbf{あa}}$x\mathcal{L}$\end{document}' \
+    > warm.tex \
+  && lualatex -interaction=nonstopmode -halt-on-error warm.tex \
+  && rm -rf /tmp/warm

@@ -1,0 +1,81 @@
+% figstyle.sty にある名前と、その見た目の一覧
+\documentclass[tikz, border=20bp]{standalone}
+\usepackage{figstyle}
+\newcommand{\code}[1]{\ttfamily\detokenize{#1}}
+% \group{行}{見出し}、\names{列}{行}{名前}
+\newcommand{\group}[2]{\node[figure title, anchor=west] at ($(0,#1)+(-48bp,48bp)$) {#2};}
+\newcommand{\names}[3]{\node[note, anchor=base] at ($(#1,#2)+(0,-44bp)$) {\code{#3}};}
+\newcommand{\boxsample}[4]{\node[style/.expanded={#3}] at (#1,#2) {#4}; \names{#1}{#2}{#3}}
+\newcommand{\linesample}[4]{\draw[style/.expanded={#3}] ($(#1,#2)+(-56bp,0)$) -- #4 ++(112bp,0); \names{#1}{#2}{#3}}
+\begin{document}
+\begin{tikzpicture}
+\group{0.12}{箱}
+\boxsample{0}{0}{box}{名前}
+\boxsample{1}{0}{card}{名前}
+\boxsample{2}{0}{pill}{名前}
+\boxsample{3}{0}{database}{名前}
+\boxsample{4}{0}{queue}{名前}
+\boxsample{5}{0}{open}{名前}
+\boxsample{0}{-1}{hatched}{名前}
+\boxsample{1}{-1}{cell}{42}
+\boxsample{2}{-1}{box, blue-main}{名前}
+\boxsample{3}{-1}{card, green-light}{名前}
+\boxsample{4}{-1}{database, amber-mid}{名前}
+\node[box] at (5,-1) {名前\subtext{補助}}; \node[note, anchor=base] at ($(5,-1)+(0,-44bp)$) {\ttfamily 名前\textbackslash subtext\{補助\}};
+
+\node[area, fit={(-48bp,28bp) ($(5,-1)+(48bp,-40bp)$)}] {};
+\group{-2.4}{色}
+% 横に色、縦に 4 段階。幅は、隙間 6bp を挟んで全体の幅 892bp を 7 等分した値
+\begin{scope}[shift={(-4bp,-2.4)}]
+  \foreach \step [count=\j from 0] in {light, mid, main, deep}
+    \node[note, anchor=base west] at (-44bp,3bp-18bp*\j) {\ttfamily\step};
+  \foreach \hue [count=\i from 0] in {blue, red, amber, yellow, green, purple, rose} {
+    \node[note, anchor=base west] at (898bp/7*\i,22bp) {\ttfamily\hue};
+    \foreach \step [count=\j from 0] in {light, mid, main, deep}
+      \fill[\hue-\step] (898bp/7*\i,16bp-18bp*\j) rectangle ++(898bp/7-6bp,-18bp);}
+  \node[note, anchor=base west] at (-44bp,-88bp) {\ttfamily gray};
+  \foreach \step [count=\i from 0] in {50, 100, 200, 300, 400, 500, 600, 700, 800, 900} {
+    \fill[gray-\step] (892bp/10*\i,-72bp) rectangle ++(892bp/10,-24bp);
+    \node[note, anchor=base] at (892bp/10*\i+892bp/20,-112bp) {\ttfamily\step};}
+\end{scope}
+
+\group{-4.5}{線}
+\linesample{0}{-4.5}{flow}{node {文字}}
+\linesample{1}{-4.5}{flow, async}{}
+\linesample{2}{-4.5}{flow, fail}{}
+\linesample{3}{-4.5}{flow, blue-main}{}
+\linesample{4}{-4.5}{guide}{}
+\linesample{5}{-4.5}{callout}{}
+\linesample{0}{-5.5}{brace}{node[above] {文字}}
+\draw[flow] ($(1,-5.5)+(-56bp,-18bp)$) to[elbow] ($(1,-5.5)+(56bp,18bp)$); \names{1}{-5.5}{to[elbow]}
+\draw[flow] ($(2,-5.5)+(-40bp,24bp)$) to[elbow=vertical] ($(2,-5.5)+(40bp,-28bp)$); \names{2}{-5.5}{to[elbow=vertical]}
+\boxsample{3}{-5.5}{number mark}{1}
+\boxsample{4}{-5.5}{fail mark}{}
+
+\group{-7}{時間を表すもの}
+\draw[flow] ($(0,-7)+(-56bp,-8bp)$) -- node[message=1] {文字} ++(112bp,0); \names{0}{-7}{message=1}
+\draw[guide, shorten <=0bp] ($(1,-7)+(0,28bp)$) -- ++(0,-56bp); \draw[activation] ($(1,-7)+(0,14bp)$) -- ++(0,-28bp); \names{1}{-7}{activation}
+\node[bar, fit={($(2,-7)-(48bp,0)$) ($(2,-7)+(48bp,0)$)}] {名前}; \names{2}{-7}{bar}
+\foreach \i/\look in {0/gray-200, 1/blue-main, 2/gray-200}
+  \node[bar, chevron, style/.expanded=\look, fit={($(3,-7)+(-48bp+32bp*\i,0)$) ($(3,-7)+(-16bp+32bp*\i,0)$)}] {\figsize{11}\the\numexpr\i+1}; \names{3}{-7}{bar, chevron}
+\boxsample{4}{-7}{milestone}{}
+
+\group{-8.4}{領域と、重ねる色}
+\foreach \column/\look in {0/{area=名前}, 1/{area=名前, blue-light}} {
+  \coordinate (inside) at ($(\column,-8.4)+(0,-4bp)$);
+  \node[style/.expanded=\look, fit=(inside), minimum width=96bp] {};}
+\names{0}{-8.4}{area=名前}
+\names{1}{-8.4}{area=名前, blue-light}
+\node[size=20] at (2,-8.4) {$a + \term{b}{b^2}$}; \node[highlight, fit=(b)] {}; \names{2}{-8.4}{highlight}
+\node[veil, minimum width=96bp, minimum height=44bp] at (3,-8.4) {名前}; \names{3}{-8.4}{veil}
+
+\group{-9.8}{文字}
+\boxsample{0}{-9.8}{heading}{名前}
+\boxsample{1}{-9.8}{figure title}{名前}
+\boxsample{2}{-9.8}{strong=13}{名前}
+\node at (3,-9.8) {名前}; \node[note, anchor=base] at ($(3,-9.8)+(0,-44bp)$) {指定なし};
+\boxsample{4}{-9.8}{note}{名前}
+\boxsample{5}{-9.8}{blue-deep}{名前}
+
+\end{tikzpicture}
+\end{document}

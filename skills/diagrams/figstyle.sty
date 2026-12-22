@@ -1,0 +1,346 @@
+% figstyle: 共通のデザインで図を描くための TikZ のスタイル集 (LuaLaTeX 用)
+%
+% 使い方の基本は「種類」+「性質や色」です。例: flow, async / box, blue-main
+% どの名前がどんな見た目になるかは catalog.png にまとめています。
+%
+% \usepackage[business]{figstyle} とすると、business テーマになります。名前と寸法は変わらず、色の値と、角・影・線の形だけが替わります。
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesPackage{figstyle}[2026/12/22 TikZ figure style]
+
+% \fig@pick{標準}{business}: 選ばれたテーマのほうだけを残す
+\newcommand{\fig@pick}{}
+\DeclareOption{standard}{\let\fig@pick\@firstoftwo}
+\DeclareOption{business}{\let\fig@pick\@secondoftwo}
+\ExecuteOptions{standard}
+\ProcessOptions\relax
+
+\RequirePackage{tikz}
+\usetikzlibrary{arrows.meta,calc,decorations.markings,decorations.pathreplacing,fit,positioning,%
+  shadows,shapes.geometric,shapes.misc,tikzmark}
+
+%% ======== 書体 ========
+\RequirePackage[match]{luatexja-fontspec}
+% 斜体の書体はないので、傾けて作る
+\setmainfont{Tsubura Sans R00}[
+  ItalicFont=Tsubura Sans R00, ItalicFeatures={FakeSlant=0.2},
+  BoldItalicFont=Tsubura Sans R00 Bold, BoldItalicFeatures={FakeSlant=0.2}]
+\setsansfont{Tsubura Sans R00}[
+  ItalicFont=Tsubura Sans R00, ItalicFeatures={FakeSlant=0.2},
+  BoldItalicFont=Tsubura Sans R00 Bold, BoldItalicFeatures={FakeSlant=0.2}]
+\setmonofont{Tsubura Mono R20}
+% 和文を欧文と同じ大きさにし、字幅は書体の値をそのまま使う
+\setmainjfont{Tsubura Sans R00}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
+\setsansjfont{Tsubura Sans R00}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
+\setmonojfont{Tsubura Mono R20}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
+% 和文と英数字の間の空きは自動では入れず、書いた空白だけを出す
+\ltjsetparameter{kanjiskip=0pt, xkanjiskip=0pt}
+% 数式は Noto Sans Math。花文字と太字だけは Lete Sans Math から取る。
+% 倍率は、小文字の高さを本文の書体にそろえる値 (Lete は高さの登録値が実物と違い、自動では合わない)
+% mathtools は先に読み込む。後から読み込むと、\underbrace などの横向きの括弧が崩れる
+\RequirePackage{mathtools}
+\RequirePackage{cellspace}
+\RequirePackage[mathrm=sym]{unicode-math}
+\setmathfont{Noto Sans Math}[Scale=1.017]
+\setmathfont{LeteSansMath.otf}[Scale=1.077, range={scr, bfscr, bfup, bfit}]
+\setmathfont{LeteSansMath.otf}[Scale=1.077, range={cal, bfcal}, StylisticSet=1]  % 飾りの少ない字形
+\providecommand{\bm}[1]{\symbfit{#1}}
+% 行列・cases・array・tabular の余白。em はその場の字の大きさなので、字の大きさや行送りが違っても同じ見た目になる
+% 行の高さは、1.44 字と「中身 + 上下 0.2 字ずつ」の大きいほう。括弧は中身と同じ長さか、それより長くする
+\renewcommand{\arraystretch}{\fpeval{1.44*\strip@pt\dimexpr1em\relax/\strip@pt\dimexpr\ht\strutbox+\dp\strutbox\relax}}
+\setlength{\delimitershortfall}{0pt}
+% amsmath の行列と cases の定義を、上下の余白を足す cellspace の列 (S) を使うものに替える。
+% 括弧の内側には、行列では列の間の半分 (\arraycolsep)、cases では 0.2 字の空きをとる
+\newcommand{\fig@cellspace}{\cellspacetoplimit0.2em\cellspacebottomlimit0.2em\let\@ifnextchar\new@ifnextchar}
+\def\env@matrix{\fig@cellspace\array{*\c@MaxMatrixCols{>{$}Sc<{$}}}}
+\def\endmatrix{\endarray}
+\def\env@cases{\fig@cellspace\left\lbrace\array{@{\hskip0.2em}>{$}Sl<{$}@{\quad}>{$}Sl<{$}@{}}}
+
+%% ======== 色 ========
+% 色の名前は、そのまま指定として使える。例: box, blue-main / flow, red-main / note, blue-deep
+% 何に色が付くかは、付ける相手ごとの fig color が決める。箱と領域なら面、線なら線、文字なら文字
+% \fig@color{名前}{値}{その色の面に載せる文字と、円柱の輪郭}{その色の線に添える文字の色}
+\newcommand{\fig@color}[4]{\definecolor{#1}{HTML}{#2}\tikzset{#1/.style={fig color={#1}{#3}{#4}}}}
+\tikzset{fig plain color/.style={fig color/.style n args={3}{color=##1}}, fig plain color, fig rim/.code={\def\fig@rim{#1}}}
+\newcommand{\fig@rim}{gray-200}
+\newcommand{\fig@rimwidth}{1bp}
+% 土台の灰色。\fig@gray{段階}{標準の値}{business の値}{その色の面に載せる文字と、円柱の輪郭}
+\newcommand{\fig@gray}[4]{\edef\fig@value{\fig@pick{#2}{#3}}\fig@color{gray-#1}{\fig@value}{#4}{gray-600}}
+\fig@gray{50} {F6F7F9}{F7F7F7}{text=gray-900, fig rim=gray-300}
+\fig@gray{100}{EAEEF2}{EDEEEF}{text=gray-900, fig rim=gray-300}
+\fig@gray{200}{D5DCE4}{DADBDD}{text=gray-900, fig rim=gray-400}
+\fig@gray{300}{C3CCD6}{C9CBCD}{text=gray-900, fig rim=gray-400}
+\fig@gray{400}{858E9A}{8B8D90}{text=gray-900, fig rim=gray-300}
+\fig@gray{500}{676A70}{696A6B}{text=white, strong=13.5, fig rim=gray-300}
+\fig@gray{600}{4F5257}{515253}{text=white, strong=13.5, fig rim=gray-300}
+\fig@gray{700}{373B42}{3A3B3C}{text=white, strong=13.5, fig rim=gray-300}
+\fig@gray{800}{2A2B2E}{2A2B2C}{text=white, strong=13.5, fig rim=gray-300}
+\fig@gray{900}{1C1B19}{1B1B1B}{text=white, strong=13.5, fig rim=gray-300}
+% 色ごとに、淡 light・中 mid・主 main・濃 deep の 4 段階
+% \fig@hue{名前}{標準の 4 段階}{business の 4 段階}{main の面に載せる文字の色}
+\newcommand{\fig@hue}[4]{\edef\fig@value{\fig@pick{#2}{#3}}\expandafter\fig@steps\fig@value;{#1}{#4}}
+\def\fig@steps#1,#2,#3,#4;#5#6{%
+  \fig@color{#5-light}{#1}{text=gray-900, fig rim=#5-mid}{#5-deep}%
+  \fig@color{#5-mid}{#2}{text=gray-900, fig rim=#5-main}{#5-deep}%
+  \fig@color{#5-main}{#3}{text=#6, strong=13.5, fig rim=#5-mid}{#5-deep}%
+  \fig@color{#5-deep}{#4}{text=white, strong=13.5, fig rim=#5-mid}{#5-deep}}
+\fig@hue{blue}  {E3F1FB,92C4E6,2374AB,1D618F}{E7EDF6,7D9CC5,1A3D6C,0D2B52}{white}
+\fig@hue{red}   {FEEEED,F7B7B8,CB3A3D,97292B}{F8E9E7,DC938D,AE2E2C,7F201F}{white}
+\fig@hue{amber} {FFF2E5,FCCA99,F49938,8A491A}{F9EEE0,E6C08D,C98E3D,71481D}{gray-900}
+\fig@hue{yellow}{FFF8DE,FAE194,F5CD53,7C5D19}{FAF3DF,EDD696,DDB95E,6F571E}{gray-900}
+\fig@hue{green} {E7F8F0,96DBBD,218660,146246}{E6F2ED,89BDA8,216650,134737}{white}
+\fig@hue{purple}{F4F0FD,CFBDF3,7F59C1,5E3F96}{EEEBF4,B1A0CA,5B407F,422C5F}{white}
+\fig@hue{rose}  {FCEFF5,F4B6D3,C64086,912A62}{F7EAEE,D99BB2,993961,702646}{white}
+
+%% ======== 文字 ========
+% \textbf の太字は、まわりが本文の色 gray-900 のときだけ gray-800 にする (太い字は濃く見えるので、少し薄くする)
+\AtBeginDocument{{\color{gray-900}\xdef\fig@bodycolor{\current@color}}}
+\DeclareRobustCommand{\textbf}[1]{{\bfseries\ifx\current@color\fig@bodycolor\color{gray-800}\fi#1}}
+% \figsize{13}: 字の大きさ 13bp、行送り 1.2 倍
+\newcommand{\figsize}[1]{\fontsize{#1bp}{\fpeval{1.2*#1}bp}\selectfont\frenchspacing\jot0.5em\relax}
+% \subtext{補助表記}: 箱の名前の下に、小さく薄い文字を足す。例: \node[card] {名前\subtext{補助}};
+\newcommand{\subtext}[1]{\\\figsize{10.5}\color{.!70!gray-200}#1}
+% 行の高さをそろえる支柱。ないと、字の形によって文字の上下の位置が 1 つずつずれる。
+% \fig@labeldrop は、上にふたのある円柱で文字を下げる量
+\newlength{\fig@labeldrop}
+\newcommand{\fig@strut}{\vrule width 0pt height \dimexpr 0.88em+2\fig@labeldrop\relax depth 0.12em\relax}
+\newcommand{\fig@endstrut}{\vrule width 0pt height 0.88em depth 0.12em\relax}
+\newcommand{\fig@halftext}{(.5\ht\pgfnodeparttextbox-.5\dp\pgfnodeparttextbox)}
+\newcommand{\fig@nostrut}{\let\fig@strut\relax\let\fig@endstrut\relax}
+
+\tikzset{
+  %% 座標の 1 は「1 マス」。標準の箱 (96 x 44) と、箱の間隔 (横 72、縦 48) を合わせた大きさ
+  % 図の中に作られる小さな図 (ノードの中の tikzpicture など) には効かせないよう、最初に自分自身を元に戻す
+  every picture/.append style={every picture/.style=fig plain color, x=168bp, y=92bp, node distance=48bp and 72bp,
+    every node/.append style={fig text},
+    /utils/exec={\ifdefined\fig@hasterm\pgfrememberpicturepositiononpagetrue\fi}},
+  fig text/.style={inner sep=0bp, outer sep=0bp, text=gray-900, align=center, size=13, /utils/exec=\let\fig@boxed\@empty,
+    execute at begin node=\fig@strut, execute at end node=\fig@endstrut,
+    fig color/.style n args={3}{text=##1}},
+  % fit で大きさを決めた箱の文字を、ほかの箱と同じ高さに置く (TikZ のままでは上にずれる)。\pgf@y は囲む範囲の高さの半分
+  every fit/.style={text height/.expanded={max(\the\pgf@y,\fig@halftext)+\fig@halftext}},
+  size/.style={node font=\figsize{#1}},
+  strong/.style={node font=\figsize{#1}\bfseries},
+  heading/.style={strong=24},
+  figure title/.style={strong=16},
+  note/.style={size=11, text=gray-600},
+}
+
+%% ======== 面と箱 ========
+% 箱は、影も枠線もない平らな面。card だけは、台の上に置いた 1 枚の札であることを、面の色によらず影で示す
+\tikzset{
+  % 角と、札であることの示し方と、円柱の輪郭は、テーマで替わる (「テーマごとの形」を参照)
+  fig corner/.style={rounded corners=2bp},
+  fig card/.style={drop shadow={shadow xshift=2bp, shadow yshift=-2bp, fill=black!85!blue, opacity=0.1}},
+  fig outline/.style={sharp corners, fill=white, draw=\fig@rim, line width=\fig@rimwidth,
+    fig color/.style n args={3}{fill=##1, ##2, draw=\fig@rim}},
+  % 箱の種類に hatched を重ねても、先に書いた種類の大きさが残るように、土台は 1 度だけ敷く
+  fig box/.code={\ifx\fig@boxed\relax\else\let\fig@boxed\relax
+    \pgfkeysalso{fig corner, fill=gray-100, inner xsep=14bp, inner ysep=10bp,
+      minimum width=96bp, minimum height=44bp, fig color/.style n args={3}{fill=##1, ##2}}\fi},
+  %
+  box/.style={fig box},
+  card/.style={fig box, fill=white, fig card},
+  pill/.style={fig box, rounded rectangle},
+  database/.style={fig box, shape=fig database, fig outline,
+    minimum height=50bp, /utils/exec={\setlength{\fig@labeldrop}{4bp}}},
+  queue/.style={fig box, shape=fig queue, fig outline, inner xsep=18bp},
+  open/.style={fig box, fill=white, draw=gray-400, line width=1bp},
+  hatched/.style={fig box, red-light, node font=\figsize{13}\bfseries, path picture={
+    \begin{scope}[opacity=0.35, x=1bp, y=1bp]
+      \pgftransformshift{\pgfpointanchor{path picture bounding box}{center}}\pgftransformrotate{45}
+      \foreach \i in {-20,...,20} \draw[draw=red-mid, line width=6bp] (-300,12*\i) -- (300,12*\i);
+    \end{scope}}},
+  cell/.style={fig box, inner sep=4bp, minimum width=36bp, minimum height=36bp},
+  % bar, fit=(始まり)(終わり): 期間のように、横の長さに意味がある帯。隣り合う帯の間には、細いすき間が空く
+  bar/.style={fig box, fill=gray-200, minimum width=0bp, minimum height=26bp, inner xsep=-1bp, inner ysep=0bp},
+  % bar, chevron: 帯の右端をとがらせ、次の段階へ進むことを表す。隣り合う帯は、かみ合って並ぶ
+  chevron/.style={shape=fig chevron, sharp corners},
+  %
+  % area=名前, fit=(a)(b): 中の箱を囲む領域。自動で箱の後ろに敷かれ、後に書いた領域ほど奥になる
+  area/.style={fig corner, fill=gray-50, fig behind, /utils/exec=\fig@nostrut,
+    inner xsep=20bp, inner ysep=20bp, /utils/exec={\gdef\fig@areahue{}}, fig area title={#1},
+    fig color/.style n args={3}{fill=##1, /utils/exec={\gdef\fig@areahue{##2, strong=11}}}},
+  area/.default=,
+  fig area title/.code={\if\relax\detokenize{#1}\relax\else
+    \pgfkeysalso{inner ysep=29bp, yshift=9bp, label={[area label, style/.expand once=\fig@areahue]north west:{#1}}}\fi},
+  area label/.style={note, text=gray-500, anchor=north west, xshift=14bp, yshift=-12bp},
+  % 上に重ねる色。highlight は式や表の一部を目立たせ、veil は範囲を薄く覆う
+  highlight/.style={fig corner, fill=blue-mid!55, blend mode=multiply, inner sep=3bp,
+    /utils/exec=\fig@nostrut, fig color/.style n args={3}{fill=##1!55}},
+  veil/.style={fill=gray-400, opacity=0.18, text opacity=1, strong=11, text=gray-600},
+}
+
+% fig behind: 組み終えた節を「behind」の層の、いちばん奥へ入れる。discard の層に描いたものは捨てられる
+\pgfdeclarelayer{behind}
+\pgfdeclarelayer{discard}
+\pgfsetlayers{behind,main}
+\tikzset{fig behind/.code={\aftergroup\fig@behind}}
+\newcommand{\fig@behind}{\aftergroup\fig@@behind}
+\newcommand{\fig@@behind}{%
+  \def\fig@layer{discard}%
+  \ifx\pgfonlayer@name\fig@layer\else
+    \global\setbox\pgf@layerbox@behind=\hbox to 0pt{\unhbox\tikz@tempbox\box\pgf@layerbox@behind\hss}%
+  \fi
+  \setbox\tikz@tempbox=\hbox{}}
+
+%% ======== 線 ========
+% どの線も、箱から 8 空けて描かれる。線に付けた文字は小さく控えめになり、進む向きの左側 (右向きの線なら上) に
+% 自動で置かれる。反対側に置くときは node[swap] とする
+\tikzset{
+  fig line/.style={/utils/exec=\let\fig@lined\relax, line cap=round, line join=round, rounded corners=5bp,
+    fig color/.style n args={3}{draw=##1, every node/.append style={text=##3}}},
+  flow/.style={fig line, draw=gray-500, line width=1.25bp, shorten <=8bp, shorten >=8bp,
+    -{Straight Barb[length=8bp, width=9bp, round]},
+    every node/.append style={flow label}},
+  flow label/.style={note, auto, outer xsep=9bp, outer ysep=6bp},
+  % async: 応答を待たない流れ。fail: 失敗。×印も付く
+  async/.style={dash pattern=on 5bp off 5bp},
+  fail/.style={async, red-main, every node/.append style={outer sep=11bp},
+    postaction={decorate, decoration={markings, mark=at position 0.45 with {\node[fail mark] {};}}}},
+  guide/.style={fig line, draw=gray-300, line width=1bp, shorten <=3bp, every node/.append style={note, outer sep=6bp}},
+  % message=番号: やりとりの内容を、線の向きによらず左端の上に書く。番号は省ける
+  message/.style={size=13, /utils/exec=\fig@leftend, pos/.expand once=\fig@leftpos, anchor=base west,
+    outer sep=0bp, yshift=10bp, xshift=14bp, fig message number={#1}}, message/.default=,
+  fig message number/.code={\if\relax\detokenize{#1}\relax\else
+    \pgfkeysalso{xshift=25bp, label={[number mark, label distance=8bp]left:#1}}\fi},
+  % 縦の線の上に重ね、処理をしている間を示す
+  activation/.style={fig line, draw=blue-mid, line width=6bp},
+  callout/.style={guide, draw=gray-500, -{Circle[length=6bp, width=6bp, sep=-3bp]}},
+  brace/.style={guide, draw=gray-400, sharp corners, decorate,
+    shorten <=0bp, decoration={brace, amplitude=5bp, raise=4bp}, every node/.append style={outer sep=14bp}},
+  % to[elbow]: 横に出て、中間で縦に折れ、横から入る。to[elbow=vertical]: 縦に出て、縦から入る。
+  % 文字は、折れた後の線の脇に置く
+  elbow/.is choice, elbow/.default=horizontal,
+  elbow/horizontal/.style={to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{x}{east}{west}}
+    (\fig@out) -| ($(\fig@out)!0.5!(\fig@in)$) |- (\fig@in) \tikztonodes}, fig elbow label},
+  elbow/vertical/.style={to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{y}{north}{south}}
+    (\fig@out) |- ($(\fig@out)!0.5!(\fig@in)$) -| (\fig@in) \tikztonodes}, fig elbow label},
+  fig elbow label/.style={every node/.append style={pos=0.25}},
+}
+% 線の両端のうち、左にあるほうの位置 (0 か 1) を \fig@leftpos に入れる
+\newcommand{\fig@leftend}{\pgfpointdiff{\tikz@timer@start}{\tikz@timer@end}%
+  \edef\fig@leftpos{\ifdim\pgf@x<0pt 1\else 0\fi}}
+% \fig@sides{始点}{終点}{x か y}{正の側}{負の側}: 向かい合う辺を選ぶ。a.east のように辺の指定があれば、それを使う
+\newcommand{\fig@sides}[5]{%
+  \pgfpointdiff{\fig@point{#1}}{\fig@point{#2}}%
+  \ifdim\csname pgf@#3\endcsname<0pt
+    \fig@side{#1}{#5}\fig@out \fig@side{#2}{#4}\fig@in
+  \else
+    \fig@side{#1}{#4}\fig@out \fig@side{#2}{#5}\fig@in
+  \fi}
+\newcommand{\fig@point}[1]{\tikz@scan@one@point\pgfutil@firstofone(#1)\relax}
+\newcommand{\fig@side}[3]{\edef#3{#1}%
+  \pgfutil@ifundefined{pgf@sh@ns@#1}{}{\edef#3{#1.#2}}}
+
+%% ======== 印 ========
+\tikzset{
+  number mark/.style={circle, fill=gray-200, minimum size=17bp, strong=10.5, text=gray-600, outer sep=0bp,
+    fig color/.style n args={3}{fill=##1, ##2, strong=10.5}},
+  fail mark/.style={circle, fill=red-main, minimum size=12bp, outer sep=0bp, path picture={
+    \pgftransformshift{\pgfpointanchor{path picture bounding box}{center}}
+    \draw[white, line width=1.4bp, line cap=round, solid, sharp corners, -, shorten <=0bp, shorten >=0bp, x=1bp, y=1bp]
+      (-2.2,-2.2) -- (2.2,2.2) (-2.2,2.2) -- (2.2,-2.2);}},
+  % 期限や公開日のような節目
+  milestone/.style={diamond, rounded corners=1bp, fill=gray-700, minimum size=18bp, fig color/.style n args={3}{fill=##1}},
+}
+% \figlegend{指定/説明, ...}: 図の左下に凡例を置く。線の指定には線の見本を、箱や帯の指定には小さな四角を付ける。
+% 例: \figlegend{flow/応答を待つ, {flow, async}/応答を待たない}、\figlegend{{bar, blue-main}/完了, {bar, blue-mid}/未完了}
+\newcommand{\figlegend}[1]{%
+  \coordinate (fig-legend) at ($(current bounding box.south west)+(0bp,-24bp)$);
+  \foreach \fig@style/\fig@desc in {#1} {
+    {\let\fig@lined\@empty \tikzset{style/.expanded=\fig@style}\global\let\fig@sample\fig@lined}
+    \ifx\fig@sample\relax
+      \draw[style/.expanded=\fig@style, shorten <=0bp, shorten >=0bp] (fig-legend) -- ++(34bp,0bp) coordinate (fig-legend);
+    \else
+      \node[style/.expanded=\fig@style, inner sep=0bp, minimum width=14bp, minimum height=14bp, anchor=west] (fig-sample) at (fig-legend) {};
+      \coordinate (fig-legend) at (fig-sample.east);
+    \fi
+    \node[note, right=10bp of fig-legend] (fig-legend) {\fig@desc};
+    \coordinate (fig-legend) at ($(fig-legend.east)+(26bp,0bp)$);}}
+
+%% ======== 数式 ========
+% \term[指定]{名前}{式}: 式の一部に名前を付ける。その名前は、箱と同じように線や fit で使える。
+% 使う図だけ、ページの中の位置を記録する設定 (remember picture) にする。組む回数が増えるので、ほかの図では使わない
+\newcommand{\term}[3][]{\fig@recordterm\tikzmarknode[#1]{#2}{#3}}
+\newcommand{\fig@recordterm}{\immediate\write\@auxout{\gdef\string\fig@hasterm{}}\global\let\fig@recordterm\relax}
+\tikzset{every tikzmarknode/.style={node font=, text=., /utils/exec=\fig@nostrut}}
+
+%% ======== 段階的に進む図 ========
+% \begin{steps}{4} 図 \end{steps}: 同じ図を 4 ページに描く。今の段階は \step で分かる。
+% どのページも同じ大きさになるよう、全段階の図が収まる範囲を .aux に記録し、次に組むときに使う
+\NewDocumentEnvironment{steps}{m +b}{%
+  \stepcounter{fig@steps}\let\fig@allrange\@empty
+  \tikzset{every picture/.append style={execute at end picture=\fig@samesize}}%
+  \foreach \step in {1,...,#1} {#2}%
+  \immediate\write\@auxout{\gdef\expandafter\string\csname fig@range@\romannumeral\c@fig@steps\endcsname{\fig@allrange}}}{}
+\newcounter{fig@steps}
+\newcommand{\fig@samesize}{%
+  \xdef\fig@allrange{\ifx\fig@allrange\@empty\else\fig@allrange,\fi
+    (\the\pgf@picminx,\the\pgf@picminy),(\the\pgf@picmaxx,\the\pgf@picmaxy)}%
+  \ifcsname fig@range@\romannumeral\c@fig@steps\endcsname
+    \edef\fig@do{\noexpand\foreach \noexpand\fig@corner in {\csname fig@range@\romannumeral\c@fig@steps\endcsname}}%
+    \fig@do {\path \fig@corner;}%
+  \fi}
+\providecommand{\step}{1}
+% \fromstep{2}{式}: 数式の一部を 2 段階目から見せる。見えない間も場所は取る
+\newcommand{\fromstep}[2]{\ifnum\step<#1\relax\phantom{#2}\else{#2}\fi}
+\tikzset{
+  % \begin{scope}[from step=2]: 2 段階目から見せる。見えない間も位置は計算されるので、fit などで囲める。
+  % \term の位置は、描かれたページでしか決まらない。見えない要素は、図の大きさの計算から外す (overlay)
+  from step/.code={\ifnum\step<#1\relax
+    \pgfkeysalso{overlay, execute at begin scope=\pgfonlayer{discard}, execute at end scope=\endpgfonlayer}\fi},
+  % when={\step=2}{blue-main}: 条件に合うときだけ付ける指定。条件は、整数どうしを =、<、> で比べる
+  when/.code 2 args={\ifnum#1\relax\pgfkeysalso{#2}\fi},
+}
+
+%% ======== テーマごとの形 ========
+% 標準は、角を少し丸め、札に影を付ける。business は、角を立て、影の代わりに細い線で札の縁を示す
+\fig@pick{}{%
+  \renewcommand{\fig@rim}{gray-300}\renewcommand{\fig@rimwidth}{0.75bp}%
+  \tikzset{
+    fig corner/.style={sharp corners},
+    fig card/.style={draw=gray-200, line width=0.6bp},
+    fig line/.append style={line cap=butt, line join=miter, sharp corners},
+    flow/.append style={-{Triangle[length=8bp, width=6.5bp]}},
+    milestone/.append style={sharp corners}}}
+
+%% ======== 自前の形 (円柱と、右向きの帯) ========
+% rectangle を受け継ぎ、輪郭だけを差し替える。円柱のふくらみの深さは 5
+\newcommand{\fig@inheritrect}{%
+  \inheritsavedanchors[from=rectangle]\inheritanchorborder[from=rectangle]%
+  \@for\fig@anchor:=center,base,mid,north,south,east,west,north west,north east,south west,south east\do{%
+    \edef\fig@do{\noexpand\inheritanchor[from=rectangle]{\fig@anchor}}\fig@do}}
+% \pgf@xa, \pgf@ya = 左下、\pgf@xb, \pgf@yb = 右上、\pgf@xc, \pgf@yc = 半分の幅と高さ
+\newcommand{\fig@corners}{%
+  \southwest \pgf@xa=\pgf@x \pgf@ya=\pgf@y \northeast \pgf@xb=\pgf@x \pgf@yb=\pgf@y
+  \pgf@xc=.5\pgf@xb \advance\pgf@xc by-.5\pgf@xa \pgf@yc=.5\pgf@yb \advance\pgf@yc by-.5\pgf@ya}
+\pgfdeclareshape{fig database}{%
+  \fig@inheritrect
+  \backgroundpath{%
+    \fig@corners \advance\pgf@ya by5bp \advance\pgf@yb by-5bp
+    \pgfpathmoveto{\pgfqpoint{\pgf@xa}{\pgf@yb}}\pgfpatharc{180}{0}{\pgf@xc and 5bp}%
+    \pgfpathlineto{\pgfqpoint{\pgf@xb}{\pgf@ya}}\pgfpatharc{0}{-180}{\pgf@xc and 5bp}\pgfpathclose}%
+  \beforebackgroundpath{%
+    \fig@corners \advance\pgf@yb by-5bp
+    \pgfsetlinewidth{\fig@rimwidth}\pgfsetstrokecolor{\fig@rim}%
+    \pgfpathmoveto{\pgfqpoint{\pgf@xa}{\pgf@yb}}\pgfpatharc{-180}{0}{\pgf@xc and 5bp}\pgfusepath{stroke}}}
+\pgfdeclareshape{fig queue}{%
+  \fig@inheritrect
+  \backgroundpath{%
+    \fig@corners \advance\pgf@xa by5bp \advance\pgf@xb by-5bp
+    \pgfpathmoveto{\pgfqpoint{\pgf@xa}{\pgf@yb}}\pgfpathlineto{\pgfqpoint{\pgf@xb}{\pgf@yb}}%
+    \pgfpatharc{90}{-90}{5bp and \pgf@yc}\pgfpathlineto{\pgfqpoint{\pgf@xa}{\pgf@ya}}%
+    \pgfpatharc{270}{90}{5bp and \pgf@yc}\pgfpathclose}%
+  \beforebackgroundpath{%
+    \fig@corners \advance\pgf@xb by-5bp
+    \pgfsetlinewidth{\fig@rimwidth}\pgfsetstrokecolor{\fig@rim}%
+    \pgfpathmoveto{\pgfqpoint{\pgf@xb}{\pgf@yb}}\pgfpatharc{90}{270}{5bp and \pgf@yc}\pgfusepath{stroke}}}
+% 左右とも、もとの長方形の縁から 4.5 ずつ出入りさせる。文字は中央のままで、隣の帯とかみ合う
+\pgfdeclareshape{fig chevron}{%
+  \fig@inheritrect
+  \backgroundpath{%
+    \fig@corners \advance\pgf@yc by\pgf@ya
+    \pgfpathmoveto{\pgfpoint{\pgf@xa-4.5bp}{\pgf@ya}}\pgfpathlineto{\pgfpoint{\pgf@xa+4.5bp}{\pgf@yc}}%
+    \pgfpathlineto{\pgfpoint{\pgf@xa-4.5bp}{\pgf@yb}}\pgfpathlineto{\pgfpoint{\pgf@xb-4.5bp}{\pgf@yb}}%
+    \pgfpathlineto{\pgfpoint{\pgf@xb+4.5bp}{\pgf@yc}}\pgfpathlineto{\pgfpoint{\pgf@xb-4.5bp}{\pgf@ya}}\pgfpathclose}}
+\endinput
