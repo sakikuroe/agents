@@ -1,0 +1,3 @@
+__pycache__/
+# PDF は build.py で作り直せる
+*.pdf
