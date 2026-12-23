@@ -1,3 +1,0 @@
-SPDX-FileCopyrightText: Google <https://github.com/google/styleguide>
-SPDX-License-Identifier: CC-BY-3.0 AND Apache-2.0
-SPDX-FileComment: "Rust Style Guide" (https://github.com/google/styleguide/blob/6bd108a865999fd4b3233d4b2879e4832cac0ee9/rustguide.md) を無改変で収録。本文は CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)、コード例は Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0)。

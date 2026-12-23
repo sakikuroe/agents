@@ -1,0 +1,13 @@
+version = 1
+
+[[annotations]]
+path = "rustguide.md"
+SPDX-FileCopyrightText = "Google <https://github.com/google/styleguide>"
+SPDX-License-Identifier = "CC-BY-3.0 AND Apache-2.0"
+SPDX-FileComment = '"Rust Style Guide" (https://github.com/google/styleguide/blob/6bd108a865999fd4b3233d4b2879e4832cac0ee9/rustguide.md) を無改変で収録。本文は CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/)、コード例は Apache 2.0 (https://www.apache.org/licenses/LICENSE-2.0)。'
+
+[[annotations]]
+path = "api-guidelines/**"
+SPDX-FileCopyrightText = "2017 The Rust Project Developers"
+SPDX-License-Identifier = "MIT OR Apache-2.0"
+SPDX-FileComment = "Rust API Guidelines (https://github.com/rust-lang/api-guidelines/tree/97a0969cb07fe4cabb0eed8a56234053f47d83dc/src) を無改変で収録。"
