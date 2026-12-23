@@ -1,3 +1,4 @@
+# 図を作る道具一式。版をすべて固定し、いつ組み直しても図の見た目が変わらないようにする。
 FROM docker.io/library/ubuntu:26.04
 
 ENV DEBIAN_FRONTEND=noninteractive
