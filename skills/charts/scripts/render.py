@@ -19,7 +19,7 @@ from pathlib import Path
 
 import figstyle  # noqa: F401  # 読み込むだけで、既定の見た目が変わる
 import matplotlib.pyplot as plt
-import pymupdf
+import pypdfium2 as pdfium
 from layout_check import find_layout_problems
 from matplotlib.backends.backend_pgf import LatexError, LatexManager, _get_preamble
 from matplotlib.figure import Figure
@@ -28,6 +28,8 @@ from preview import write_previews
 SKILL_DIR = Path(__file__).resolve().parent.parent
 # エラーの表示から除く場所。スキル自身のコード、ライブラリ、Python 本体の行は、直す手がかりにならない。
 HIDDEN = (f"{SKILL_DIR / 'scripts'}/", f"{SKILL_DIR / 'style'}/", "/opt", "/usr", "<")
+# 一覧に添える名前の書体。図と同じ書体を、コンテナに入れてある。
+HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
 def main() -> None:
@@ -54,14 +56,15 @@ def main() -> None:
         sys.exit(describe_error(error))
 
     stems = figure_stems(args.source, figures)
-    with pymupdf.open(book) as document:
-        for page, stem, warnings in zip(document, stems, problems, strict=True):
-            save_page(page, out_dir / stem, svg=args.svg)
-            width, height = (side / 72 * 25.4 for side in page.rect.br)
+    with pdfium.PdfDocument(book) as document:
+        for number, (stem, warnings) in enumerate(zip(stems, problems, strict=True)):
+            save_page(document, number, out_dir / stem, svg=args.svg)
+            width, height = (side / 72 * 25.4 for side in document[number].get_size())
             print(f"{stem}\t{width:.0f} x {height:.0f} mm")
             for warning in warnings:
                 print(f"warning: {stem}: {warning}", file=sys.stderr)
-        print(*write_previews(document, stems, args.folder, scale=args.scale), sep="\n")
+        previews = write_previews(document, stems, args.folder, scale=args.scale, font=HEADING_FONT)
+        print(*previews, sep="\n")
 
 
 def run_program(source: Path) -> list[Figure]:
@@ -175,14 +178,18 @@ def figure_stems(source: Path, figures: list[Figure]) -> list[str]:
     ]
 
 
-def save_page(page: pymupdf.Page, target: Path, *, svg: bool) -> None:
-    """1 ページだけの PDF を書き出す。svg が真なら SVG も書き出す。target は、拡張子を除いた書き出し先。"""
+def save_page(document: pdfium.PdfDocument, number: int, target: Path, *, svg: bool) -> None:
+    """document の number 番目 (0 から数える) のページだけの PDF を書き出す。svg が真なら SVG も書き出す。
+
+    target は、拡張子を除いた書き出し先。
+    """
     # 名前に「.」が入ることもあるので、with_suffix ではなく、後ろに拡張子を足す。
-    with pymupdf.open() as single:
-        single.insert_pdf(page.parent, from_page=page.number, to_page=page.number)
-        single.save(f"{target}.pdf", garbage=3, deflate=True)
+    pdf = f"{target}.pdf"
+    with pdfium.PdfDocument.new() as single:
+        single.import_pages(document, [number])
+        single.save(pdf)
     if svg:
-        Path(f"{target}.svg").write_text(page.get_svg_image())
+        subprocess.run(["pdftocairo", "-svg", pdf, f"{target}.svg"], check=True)
 
 
 if __name__ == "__main__":

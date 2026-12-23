@@ -60,10 +60,15 @@ RUN mkdir /tmp/warm && cd /tmp/warm \
   && lualatex -interaction=nonstopmode -halt-on-error warm.tex \
   && rm -rf /tmp/warm
 
+# PDF を SVG にする pdftocairo (Poppler)。GPL なので、ライブラリーとして組み込まず、コマンドとして呼び出す。
+RUN apt-get update \
+  && apt-get install -y --no-install-recommends poppler-utils \
+  && rm -rf /var/lib/apt/lists/*
+
 # グラフを描く Python の道具。グラフのプログラムで使うものが増えたら、ここに足す。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3-venv \
   && rm -rf /var/lib/apt/lists/* \
   && python3 -m venv /opt/python \
-  && /opt/python/bin/pip install --no-cache-dir matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pymupdf==2.3 \
+  && /opt/python/bin/pip install --no-cache-dir matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pillow==13.0.0 pypdfium2==5.16.0 \
   && /opt/python/bin/python -c 'import matplotlib.pyplot'
