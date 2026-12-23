@@ -1,3 +1,0 @@
-__pycache__/
-# PDF は scripts/build.py で作り直せる
-*.pdf
