@@ -27,6 +27,9 @@ import sys
 from pathlib import Path
 
 import pypdfium2 as pdfium
+
+# 使う人の手元で、スキルのフォルダーに __pycache__ を残さないよう、次に読む 2 つは .pyc を書かない
+sys.dont_write_bytecode = True
 from layout_check import find_layout_problems
 from preview import write_previews
 
