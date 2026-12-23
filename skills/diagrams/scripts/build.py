@@ -1,10 +1,10 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pymupdf==2.3"]
+# dependencies = ["pillow==13.0.0", "pypdfium2==5.16.0"]
 #
 # [tool.uv]
-# exclude-newer = "2026-12-18T12:00:00Z"
+# exclude-newer = "2026-12-22T00:00:00Z"
 # ///
 """TikZ の図 (.tex) を組み、同じ場所に PDF を書き出すスクリプト。
 
@@ -26,13 +26,15 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pymupdf
+import pypdfium2 as pdfium
 from layout_check import find_layout_problems
 from preview import write_previews
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
 # LaTeX とフォントを入れたコンテナの名前。
 IMAGE = "diagrams:latest"
+# 一覧に添える名前の書体。図と同じ書体を、コンテナに入れてある。
+HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
 def main() -> None:
@@ -46,9 +48,12 @@ def main() -> None:
 
     folder = work_folder(source)
     image = prepare_container(rebuild=args.rebuild)
+    out_dir = folder / "build"
     pdf = source.with_suffix(".pdf")
-    shutil.copyfile(compile_pdf(source, image, folder / "build"), pdf)
-    report(pdf, folder, svg=args.svg, scale=args.scale)
+    shutil.copyfile(compile_pdf(source, image, out_dir), pdf)
+    report(pdf, folder, image, scale=args.scale)
+    if args.svg:
+        print(*write_svgs(pdf, image, out_dir), sep="\n")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -214,27 +219,64 @@ def find_error(log: str) -> str:
     return log[-2000:]
 
 
-def report(pdf: Path, folder: Path, *, svg: bool, scale: float) -> None:
-    """できた PDF の寸法、確認用の画像の場所、配置の警告を表示する。
+def page_names(pdf: Path, pages: int) -> list[str]:
+    """ページごとの、拡張子を除いたファイルの名前。複数ページなら、PDF の名前に、1 から数えた番号を付ける。"""
+    if pages == 1:
+        return [pdf.stem]
+    return [f"{pdf.stem}-{number}" for number in range(1, pages + 1)]
 
-    画像は folder に、SVG は svg が真のときだけ PDF と同じ場所に書き出す。複数ページなら、画像と SVG の名前に
-    ページの番号を付ける。
-    """
-    with pymupdf.open(pdf) as document:
-        width, height = (side / 72 * 25.4 for side in document[0].rect.br)
+
+def report(pdf: Path, folder: Path, image: str, *, scale: float) -> None:
+    """できた PDF の寸法、確認用の画像の場所、配置の警告を表示する。画像は folder に書き出す。"""
+    with pdfium.PdfDocument(pdf) as document:
+        width, height = (side / 72 * 25.4 for side in document[0].get_size())
         print(f"{pdf} ({width:.0f} x {height:.0f} mm)")
-        names = [pdf.stem]
-        if len(document) > 1:
-            names = [f"{pdf.stem}-{number}" for number in range(1, len(document) + 1)]
-        print(*write_previews(document, names, folder, scale=scale), sep="\n")
+        names = page_names(pdf, len(document))
+        # 一覧を作るのは複数ページのときだけなので、書体もそのときだけ取り出す。
+        font = heading_font(pdf, image, folder / "build") if len(document) > 1 else None
+        print(*write_previews(document, names, folder, scale=scale, font=font), sep="\n")
 
-        for number, (page, name) in enumerate(zip(document, names, strict=True), 1):
-            if svg:
-                svg_file = pdf.with_name(f"{name}.svg")
-                svg_file.write_text(page.get_svg_image())
-                print(svg_file)
+        for number, page in enumerate(document, 1):
             for problem in find_layout_problems(page):
                 print(f"warning: page {number}: {problem}", file=sys.stderr)
+
+
+def heading_font(pdf: Path, image: str, out_dir: Path) -> Path | None:
+    """一覧に添える名前の書体を、コンテナから out_dir に取り出し、その場所を返す。取り出せなければ None を返す。"""
+    # out_dir は、コンテナが変わると空になるので、書体もそのとき取り出し直される。
+    font = out_dir / HEADING_FONT.name
+    if not font.exists():
+        command = [*container_command(pdf, image, out_dir, []), "cp", str(HEADING_FONT), str(font)]
+        if subprocess.run(command, capture_output=True, check=False).returncode:
+            return None
+    return font
+
+
+def write_svgs(pdf: Path, image: str, out_dir: Path) -> list[Path]:
+    """PDF の各ページを、PDF と同じ場所に SVG で書き出し、その場所を返す。
+
+    SVG はコンテナの中の pdftocairo が作る。失敗したら、エラーを表示して終了する。
+    """
+    # 図のある場所は、コンテナからは書き込めないので、いったん out_dir に書いてから移す。
+    with pdfium.PdfDocument(pdf) as document:
+        names = page_names(pdf, len(document))
+    # pdftocairo は 1 回に 1 ページだけ SVG にするので、ページの数だけ呼ぶ。引数は PDF と、各ページの書き出し先。
+    script = """
+        pdf=$1; shift
+        page=1
+        for svg; do
+            pdftocairo -svg -f "$page" -l "$page" "$pdf" "$svg" || exit
+            page=$((page + 1))
+        done
+    """
+    drafts = [out_dir / f"{name}.svg" for name in names]
+    command = [*container_command(pdf, image, out_dir, []), "sh", "-c", script, "sh", str(pdf)]
+    result = subprocess.run(
+        [*command, *map(str, drafts)], capture_output=True, text=True, check=False
+    )
+    if result.returncode:
+        sys.exit(f"error: failed to write the SVG\n{result.stderr}")
+    return [shutil.move(draft, pdf.with_name(draft.name)) for draft in drafts]
 
 
 if __name__ == "__main__":

@@ -19,7 +19,8 @@ import math
 from itertools import combinations, pairwise
 from typing import NamedTuple
 
-import pymupdf
+import pypdfium2 as pdfium
+from page_contents import Point, Rect, read_drawings, read_spans
 
 # 長さの単位は、どれも 1/72 インチ。
 
@@ -33,32 +34,32 @@ MIN_ARROW = 16
 MIN_OPACITY = 0.5
 
 # 折れ線を、通る点の並びで表したもの。
-Line = list[pymupdf.Point]
+Line = list[Point]
 
 
 class Label(NamedTuple):
     """文字の内容と、その範囲。"""
 
     text: str
-    area: pymupdf.Rect
+    area: Rect
 
 
 class Box(NamedTuple):
     """文字の入った箱。name は、箱を呼び分けるための、中の最初の文字。"""
 
     name: str
-    area: pymupdf.Rect
+    area: Rect
 
 
 class Shapes(NamedTuple):
     """ページに描かれた図形。surfaces は塗った面 (奥から順)、white はそのうち枠線のない白い面。"""
 
-    surfaces: list[pymupdf.Rect]
-    white: list[pymupdf.Rect]
+    surfaces: list[Rect]
+    white: list[Rect]
     lines: list[Line]
 
 
-def find_layout_problems(page: pymupdf.Page) -> list[str]:
+def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
     """1 ページ分の配置の乱れを、英語の説明文のリストで返す。同じ文は 1 度だけ載せる。"""
     labels, formulas = _read_texts(page)
     shapes = _read_shapes(page)
@@ -75,7 +76,7 @@ def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> 
     """文字と、線、ほかの文字、箱や領域の縁との重なりを調べる。数式は、線との重なりだけを調べる。"""
     problems = []
     for text, area in labels + formulas:
-        around = area + (-TEXT_MARGIN, -TEXT_MARGIN, TEXT_MARGIN, TEXT_MARGIN)
+        around = area.widen(TEXT_MARGIN)
         if any(_crosses(line, around) for line in shapes.lines):
             problems.append(f'a line touches the text "{text}"')
 
@@ -98,7 +99,7 @@ def _check_boxes(boxes: list[Box], shapes: Shapes) -> list[str]:
     # 縁が触れているだけの箱を数えないように、片方を 1 だけ縮めて比べる。
     problems = []
     for a, b in combinations(boxes, 2):
-        if (a.area + (1, 1, -1, -1)).intersects(b.area):
+        if a.area.widen(-1).intersects(b.area):
             problems.append(f'the boxes "{a.name}" and "{b.name}" overlap')
 
     # 白い箱も、白くない面に載っていれば輪郭が見える。
@@ -127,9 +128,9 @@ def _check_lines(boxes: list[Box], lines: list[Line]) -> list[str]:
     for line in lines:
         start, end = line[0], line[-1]
         for name, area in boxes:
-            around = area + (-1, -1, 1, 1)
+            around = area.widen(1)
             drawn_inside = around.contains(start) and around.contains(end)
-            if _crosses(line, area + (3, 3, -3, -3)) and not drawn_inside:
+            if _crosses(line, area.widen(-3)) and not drawn_inside:
                 problems.append(f'a line runs through the box "{name}"')
         if line in arrows and _length(line) < MIN_ARROW:
             near = min(boxes, key=lambda box: _distance(box.area, start), default=None)
@@ -141,35 +142,32 @@ def _check_lines(boxes: list[Box], lines: list[Line]) -> list[str]:
     return problems
 
 
-def _read_texts(page: pymupdf.Page) -> tuple[list[Label], list[Label]]:
+def _read_texts(page: pdfium.PdfPage) -> tuple[list[Label], list[Label]]:
     """ページの文字を、普通の文字と数式に分けて返す。空白だけの文字は除く。"""
     labels, formulas = [], []
-    for block in page.get_text("dict")["blocks"]:
-        for line in block.get("lines", []):
-            for span in line["spans"]:
-                text = span["text"].strip()
-                if not text:
-                    continue
-                # 書体が持つ行の高さには余白が含まれるので、基準線と字の大きさから範囲を求める。
-                # 和文は、欧文や数式より背が高い。
-                left, _, right, _ = span["bbox"]
-                baseline, size = span["origin"][1], span["size"]
-                is_formula = "Math" in span["font"]
-                height = 0.7 if is_formula else 0.8
-                area = pymupdf.Rect(left, baseline - height * size, right, baseline + 0.05 * size)
-                (formulas if is_formula else labels).append(Label(text, area))
+    for span in read_spans(page):
+        text = span.text.strip()
+        if not text:
+            continue
+        # 書体が持つ行の高さには余白が含まれるので、基準線と字の大きさから範囲を求める。
+        # 和文は、欧文や数式より背が高い。
+        baseline, size = span.origin.y, span.size
+        is_formula = "Math" in span.font
+        height = 0.7 if is_formula else 0.8
+        area = Rect(span.left, baseline - height * size, span.right, baseline + 0.05 * size)
+        (formulas if is_formula else labels).append(Label(text, area))
     return labels, formulas
 
 
-def _read_shapes(page: pymupdf.Page) -> Shapes:
+def _read_shapes(page: pdfium.PdfPage) -> Shapes:
     """ページの面と線を返す。影、印の中の白い模様、細すぎる線や太すぎる線は除く。
 
     塗った三角の矢尻は、線だけの矢尻と同じ「く」の字の線にする。先のとがった帯は、とがらせる前の長方形にする。
     """
     shapes = Shapes([], [], [])
-    for drawing in page.get_drawings():
-        rect, outline = drawing["rect"], _polylines(drawing["items"])[0]
-        filled = "f" in drawing["type"]
+    for drawing in read_drawings(page):
+        rect, outline = drawing.rect, _polylines(drawing.items)[0]
+        filled = "f" in drawing.kind
 
         # 塗った矢尻は、先端、左、根元、右、先端の順の 5 点で描かれ、根元は左右の真ん中にある。
         if filled and len(outline) == 5 and abs((outline[1] + outline[3]) / 2 - outline[2]) < 0.1:
@@ -182,27 +180,25 @@ def _read_shapes(page: pymupdf.Page) -> Shapes:
 
         # 先のとがった帯は、7 点で描かれ、x 座標が 4 通りある。とがらせる前の縁は、左右それぞれ 2 つの x の真ん中。
         if len(outline) == 7 and len(xs := sorted({round(point.x, 1) for point in outline})) == 4:
-            rect = pymupdf.Rect((xs[0] + xs[1]) / 2, rect.y0, (xs[2] + xs[3]) / 2, rect.y1)
+            rect = Rect((xs[0] + xs[1]) / 2, rect.y0, (xs[2] + xs[3]) / 2, rect.y1)
 
-        opaque = filled and (drawing["fill_opacity"] or 0) >= MIN_OPACITY
+        opaque = filled and drawing.fill_opacity >= MIN_OPACITY
         if opaque and min(rect.width, rect.height) > 3:
             shapes.surfaces.append(rect)
-            if min(drawing["fill"]) > 0.99 and drawing["type"] == "f":
+            if min(drawing.fill) > 0.99 and drawing.kind == "f":
                 shapes.white.append(rect)
-        elif (
-            drawing["type"] == "s" and 0.9 <= drawing["width"] <= 3 and min(drawing["color"]) < 0.9
-        ):
-            shapes.lines.extend(_polylines(drawing["items"]))
+        elif drawing.kind == "s" and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
+            shapes.lines.extend(_polylines(drawing.items))
     return shapes
 
 
 def _polylines(items: list[tuple]) -> list[Line]:
-    """PDF の線と曲線を、折れ線に直す。前の終点から続くものは、1 本につなぐ。四角形は、左上から 1 周する線にする。"""
+    """PDF の線と曲線を、折れ線に直す。前の終点から続くものは、1 本につなぐ。"""
     result = []
     for kind, *args in items:
         if kind == "l":
             points = list(args)
-        elif kind == "c":
+        else:
             # 3 次のベジェ曲線は、8 本の線分で近似する。
             p0, p1, p2, p3 = args
             points = [
@@ -212,9 +208,6 @@ def _polylines(items: list[tuple]) -> list[Line]:
                 + p3 * t**3
                 for t in (step / 8 for step in range(9))
             ]
-        else:
-            rect = pymupdf.Rect(args[0].rect if kind == "qu" else args[0])
-            points = [rect.tl, rect.tr, rect.br, rect.bl, rect.tl]
 
         if result and abs(result[-1][-1] - points[0]) < 0.01:
             result[-1].extend(points[1:])
@@ -223,7 +216,7 @@ def _polylines(items: list[tuple]) -> list[Line]:
     return result
 
 
-def _find_boxes(surfaces: list[pymupdf.Rect], texts: list[Label]) -> list[Box]:
+def _find_boxes(surfaces: list[Rect], texts: list[Label]) -> list[Box]:
     """文字が入っていて、中に別の面を含まない面を、箱とみなして返す。順は surfaces と同じ。"""
     boxes = []
     for surface in surfaces:
@@ -234,7 +227,7 @@ def _find_boxes(surfaces: list[pymupdf.Rect], texts: list[Label]) -> list[Box]:
     return boxes
 
 
-def _behind(surfaces: list[pymupdf.Rect], area: pymupdf.Rect) -> list[pymupdf.Rect]:
+def _behind(surfaces: list[Rect], area: Rect) -> list[Rect]:
     """文字の範囲 area のすぐ後ろに見えている面を、手前から順に返す。"""
     # 文字を丸ごと囲む面があれば、それより奥の面は隠れているので、そこで止める。
     visible = []
@@ -246,7 +239,7 @@ def _behind(surfaces: list[pymupdf.Rect], area: pymupdf.Rect) -> list[pymupdf.Re
     return visible
 
 
-def _padding(surface: pymupdf.Rect, area: pymupdf.Rect) -> float:
+def _padding(surface: Rect, area: Rect) -> float:
     """面の縁から、中の文字までの空きのうち、最も狭いもの。文字がはみ出していれば負になる。"""
     return min(
         area.x0 - surface.x0,
@@ -256,7 +249,7 @@ def _padding(surface: pymupdf.Rect, area: pymupdf.Rect) -> float:
     )
 
 
-def _crosses(line: Line, area: pymupdf.Rect) -> bool:
+def _crosses(line: Line, area: Rect) -> bool:
     """線の一部が、範囲 area の中を通るか。"""
     # 線の上に 1 以下の間隔で点を取り、どれかが範囲に入るかを見る。
     for start, end in pairwise(line):
@@ -276,9 +269,7 @@ def _intersect(line_a: Line, line_b: Line) -> bool:
     return False
 
 
-def _separates(
-    start: pymupdf.Point, end: pymupdf.Point, p: pymupdf.Point, q: pymupdf.Point
-) -> bool:
+def _separates(start: Point, end: Point, p: Point, q: Point) -> bool:
     """start と end を通る直線の両側に、p と q が分かれているか。直線から 1 以内にある点は、どちらの側とも数えない。"""
     direction = end - start
     length = abs(direction) or 1
@@ -300,6 +291,6 @@ def _is_arrow_head(line: Line) -> bool:
     return len(line) == 3 and abs(abs(line[1] - line[0]) - abs(line[2] - line[1])) < 0.1
 
 
-def _distance(area: pymupdf.Rect, point: pymupdf.Point) -> float:
+def _distance(area: Rect, point: Point) -> float:
     """範囲の中心から点までの距離。"""
-    return abs((area.tl + area.br) / 2 - point)
+    return abs(area.center - point)
