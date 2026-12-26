@@ -1,0 +1,7 @@
+version = 1
+
+[[annotations]]
+path = "**"
+SPDX-FileCopyrightText = "2026 Google <https://github.com/google/styleguide>"
+SPDX-License-Identifier = "CC-BY-3.0 AND Apache-2.0"
+SPDX-FileComment = "google/styleguide (https://github.com/google/styleguide/tree/6bd108a865999fd4b3233d4b2879e4832cac0ee9) のうち、ルートの rustguide.md と LICENSE を無改変で収録。本文は CC BY 3.0、コード例は Apache License 2.0 で提供されている。"
