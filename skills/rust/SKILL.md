@@ -5,7 +5,7 @@ description: Rust のコーディング規約を定めたスキルです。Rust 
 
 # Rust のコーディング規約
 
-この規約は、独自に定めた 8 つのルールと、Google の Rust Style Guide の 2 つで構成されています。8 つのルールに記載のない事項は Google の規約に従い、両者の記述が矛盾する場合は 8 つのルールを優先してください。
+この規約は、独自に定めた 8 つのルールと、Google の Rust Style Guide の 2 つで構成されています。2 つのうち 8 つのルールを基本とし、8 つのルールに記載のない事項のみ Google の規約に従ってください。両者の記述が矛盾する場合も、8 つのルールを優先します。この文書では、8 つのルールを示した後で、Google の規約と、Google の規約が準拠を求める Rust API Guidelines の参照方法を説明し、最後に 8 つのルールに従って記述した見本のコードを示します。
 
 ## 独自に定めた 8 つのルール
 
@@ -20,6 +20,14 @@ description: Rust のコーディング規約を定めたスキルです。Rust 
    - 定数: その値を選択した理由
    - `expect`、`unwrap`、エラーの無視: 問題が生じないと判断できる理由 (`expect` のメッセージではなく、日本語のコメントとして記述する)
    - `unsafe`: 安全であると判断できる理由 (`// SAFETY:` に続けて記述する)
+
+## Google の Rust Style Guide と Rust API Guidelines の参照方法
+
+コードを作成する前に、`styleguide/` に収録している [rustguide.md](styleguide/rustguide.md) (Google の Rust Style Guide) の全文を読み込んでください。ただし、Chrome、Android、Fuchsia など、特定のプロジェクトを対象とした記述は適用しません。また、Google の規約の「Don't overuse type inference」では、ターボフィッシュよりも変数宣言に型を記述することが推奨されていますが、この点はルール 1 とルール 2 に従ってください。
+
+`rustguide.md` が準拠を求めている Rust API Guidelines は、`api-guidelines/` に収録しています。全章を合わせると 2,500 行を超えるため、すべてを読み込む必要はありません。公開する API を設計する際に、[checklist.md](api-guidelines/checklist.md) から関係する項目を探し、必要な章のみを読み込んでください。
+
+## 8 つのルールに従って記述した見本
 
 次のコードは、8 つのルールに従って記述した見本です。
 
@@ -72,9 +80,3 @@ fn remove_old_backups(directory: &Path) -> io::Result<()> {
     Ok(())
 }
 ```
-
-## Google の Rust Style Guide と Rust API Guidelines の参照方法
-
-コードを作成する前に、`styleguide/` に収録している [rustguide.md](styleguide/rustguide.md) (Google の Rust Style Guide) の全文を読み込んでください。ただし、Chrome、Android、Fuchsia など、特定のプロジェクトを対象とした記述は適用しません。また、Google の規約の「Don't overuse type inference」では、ターボフィッシュよりも変数宣言に型を記述することが推奨されていますが、この点はルール 1 とルール 2 に従ってください。
-
-`rustguide.md` が準拠を求めている Rust API Guidelines は、`api-guidelines/` に収録しています。全章を合わせると 2,500 行を超えるため、すべてを読み込む必要はありません。公開する API を設計する際に、[checklist.md](api-guidelines/checklist.md) から関係する項目を探し、必要な章のみを読み込んでください。
