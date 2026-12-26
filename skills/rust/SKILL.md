@@ -29,54 +29,242 @@ description: Rust のコーディング規約を定めたスキルです。Rust 
 
 ## 8 つのルールに従って記述した見本
 
-次のコードは、8 つのルールに従って記述した見本です。
+次のコードは、引数で指定したディレクトリー内の古いバックアップを削除するプログラムで、8 つのルールに従って記述しています。
 
 ```rust
+//! 日付をファイル名とするバックアップのうち、古いものを削除するプログラム。
+//!
+//! バックアップを保存しているディレクトリーを、`prune-backups <directory>` のように引数に指定して
+//! 実行する。
+
+use std::env;
+use std::error::Error;
+use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::str::FromStr;
 
 /// 保持するバックアップの個数。
 ///
 /// バックアップは 1 日に 1 つ作成されるため、1 週間前の状態まで復元できるよう、この値としている。
 const RETAINED_BACKUPS: usize = 7;
 
-/// `directory` 内の古いバックアップを削除し、新しい順に `RETAINED_BACKUPS` 個のみを残す。
+/// バックアップとみなすファイルの拡張子。
 ///
-/// 拡張子が `bak` のファイルをバックアップとみなす。新旧は更新日時ではなくファイル名で比較するため、
-/// ファイル名は `2026-01-31.bak` のような日付である必要がある。個数が `RETAINED_BACKUPS` 以下の場合は、
-/// 何も削除しない。
+/// バックアップを作成するプログラムが付ける拡張子に合わせている。
+const BACKUP_EXTENSION: &str = "bak";
+
+/// 引数が誤っている場合の終了コード。
+///
+/// 多くのコマンドが、引数の誤りを示す終了コードとして 2 を用いているため、それに合わせている。
+const USAGE_ERROR_EXIT_CODE: u8 = 2;
+
+/// バックアップのファイル名が示す日付。
+///
+/// `2026-01-31` のような `YYYY-MM-DD` の形式の文字列から、`str::parse` で生成する。年は 4 桁、
+/// 月と日は 2 桁で記述されている必要があり、`2026-1-31` のように桁数が足りない場合や、前後に
+/// 空白がある場合は受け付けない。比較の結果は、日付の前後関係と一致する。
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+struct BackupDate {
+    // 導出した比較が日付の前後関係と一致するよう、フィールドは年、月、日の順に宣言する。
+    /// 西暦の年。範囲は 1〜9999。
+    year: u16,
+    /// 月。範囲は 1〜12。
+    month: u8,
+    /// 日。範囲は 1 からその月の日数まで。
+    day: u8,
+}
+
+/// バックアップのファイル名を、日付として解析できなかった理由。
+#[derive(Debug)]
+enum ParseBackupDateError {
+    /// ファイル名が `YYYY-MM-DD` の形式ではない。
+    InvalidFormat,
+    /// 形式は正しいが、`0000-01-01` や `2026-02-30` のように存在しない日付を示している。
+    NonexistentDate,
+}
+
+impl fmt::Display for ParseBackupDateError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFormat => write!(formatter, "file name is not in YYYY-MM-DD format"),
+            Self::NonexistentDate => write!(formatter, "file name is not an existing date"),
+        }
+    }
+}
+
+impl Error for ParseBackupDateError {}
+
+impl FromStr for BackupDate {
+    type Err = ParseBackupDateError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        // 長さが 10 文字で、各文字が数字または区切りの `-` であることを確かめる。
+        // 添字の 4 と 7 は、`YYYY-MM-DD` における 2 つの `-` の位置。
+        let bytes = text.as_bytes();
+        let is_valid_format = bytes.len() == 10
+            && bytes.iter().enumerate().all(|(index, byte)| match index {
+                4 | 7 => *byte == b'-',
+                _ => byte.is_ascii_digit(),
+            });
+        if !is_valid_format {
+            return Err(ParseBackupDateError::InvalidFormat);
+        }
+
+        // 年、月、日の部分を、`YYYY-MM-DD` における位置で切り出して数値に変換する。
+        // 各部分が数字のみからなることは確認済みで、最大値の 9999 と 99 は u16 と u8 の範囲に
+        // 収まるため、変換は失敗しない。
+        let year = text[0..4].parse::<u16>().expect("year should be 4 digits");
+        let month = text[5..7].parse::<u8>().expect("month should be 2 digits");
+        let day = text[8..10].parse::<u8>().expect("day should be 2 digits");
+
+        // 年が 0、月が 1〜12 の範囲外、日がその月の日数の範囲外のいずれかであれば、存在しない
+        // 日付とする。`days_in_month` は月が範囲外の場合にパニックするため、月の判定を呼び出しより
+        // 前に置いている。
+        if year == 0 || !(1..=12).contains(&month) || day == 0 || day > days_in_month(year, month) {
+            return Err(ParseBackupDateError::NonexistentDate);
+        }
+
+        Ok(Self { year, month, day })
+    }
+}
+
+/// `year` 年 `month` 月の日数を返す。
+///
+/// # Panics
+///
+/// `month` が 1〜12 の範囲外の場合にパニックする。
+fn days_in_month(year: u16, month: u8) -> u8 {
+    match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if is_leap_year(year) => 29,
+        2 => 28,
+        _ => panic!("month should be between 1 and 12, but was {month}"),
+    }
+}
+
+/// `year` 年がうるう年であるかどうかを返す。
+///
+/// グレゴリオ暦が制定された 1582 年より前の年にも、グレゴリオ暦の規則を適用する。
+fn is_leap_year(year: u16) -> bool {
+    // 4 で割り切れる年をうるう年とし、そのうち 100 で割り切れて 400 で割り切れない年は除く。
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+}
+
+/// ディレクトリー内で見つかったバックアップ。
+struct Backup {
+    /// ファイル名が示す日付。
+    date: BackupDate,
+    /// ファイルのパス。
+    path: PathBuf,
+}
+
+/// `directory` 内のバックアップを、日付の古い順に並べて返す。
+///
+/// 通常のファイルのうち、拡張子が `bak` で、拡張子を除いたファイル名が `YYYY-MM-DD` の形式の
+/// 日付であるものを、バックアップとみなす。シンボリックリンクと、サブディレクトリーの中のファイルは
+/// 対象外とする。バックアップが 1 つもない場合は、空の `Vec` を返す。
+///
+/// 拡張子が `bak` であっても、ファイル名が日付でないファイルは結果に含めず、そのパスと理由を
+/// 標準エラー出力に警告として出力する。
+///
+/// # Errors
+///
+/// `directory` と、その中の項目の情報を読み取れない場合にエラーを返す。
+fn list_backups(directory: &Path) -> io::Result<Vec<Backup>> {
+    // ディレクトリー内の項目を 1 つずつ調べ、バックアップのみを集める。
+    let mut backups = Vec::new();
+    for entry in fs::read_dir(directory)? {
+        // 無関係なファイルを削除の対象にしないよう、通常のファイルのうち、拡張子が `bak` であるもの
+        // 以外は無視する。
+        let entry = entry?;
+        let path = entry.path();
+        let is_candidate = entry.file_type()?.is_file()
+            && path
+                .extension()
+                .is_some_and(|extension| extension == BACKUP_EXTENSION);
+        if !is_candidate {
+            continue;
+        }
+
+        // 拡張子を除いたファイル名を取り出す。
+        // ファイル名が UTF-8 でない場合は空文字列とし、日付の形式の誤りとして扱う。
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .unwrap_or_default();
+        // 1 つのファイル名の誤りで、ほかのバックアップの削除まで止めないよう、エラーとはせず
+        // 警告にとどめる。
+        match stem.parse::<BackupDate>() {
+            Ok(date) => backups.push(Backup { date, path }),
+            Err(error) => eprintln!("warning: skipped {}: {error}", path.display()),
+        }
+    }
+
+    // 削除の対象を先頭から選べるよう、古い順に並べる。
+    backups.sort_unstable_by_key(|backup| backup.date);
+    Ok(backups)
+}
+
+/// `directory` 内の古いバックアップを削除し、日付の新しいものから `RETAINED_BACKUPS` 個のみを残す。
+///
+/// バックアップとみなすファイルの条件は、`list_backups` と同じ。新旧は、更新日時ではなく、
+/// ファイル名が示す日付で比較する。バックアップが `RETAINED_BACKUPS` 個以下の場合は、何も
+/// 削除しない。
+///
+/// ファイルを 1 つ削除するごとに、`removed <path>` を標準出力に 1 行出力する。別のプロセスが先に
+/// 削除していたファイルは出力しない。
 ///
 /// # Errors
 ///
 /// `directory` を読み取れない場合と、ファイルを削除できない場合にエラーを返す。削除は古い順に行い、
 /// 失敗した時点で中断する。それまでに削除したファイルは復元されない。
 fn remove_old_backups(directory: &Path) -> io::Result<()> {
-    // 無関係なファイルを削除しないよう、バックアップのみを抽出する。
-    let mut backups = Vec::new();
-    for entry in fs::read_dir(directory)? {
-        let path = entry?.path();
-        if path.extension().is_some_and(|extension| extension == "bak") {
-            backups.push(path);
-        }
-    }
-
-    // 古い順に並べ替え、残す個数を超過した分を先頭から選択する。
-    // 日付の桁数は揃っているため、ファイル名の順序がそのまま日付の順序となる。
-    backups.sort_unstable();
+    // 古い順に並んだ一覧の先頭から、残す個数を超過した分を削除の対象とする。
+    let backups = list_backups(directory)?;
     // バックアップが残す個数に満たない場合でも減算の結果が負にならないよう、0 を下限とする。
     let expired_count = backups.len().saturating_sub(RETAINED_BACKUPS);
-    let expired_backups = backups.iter().take(expired_count);
 
     // 途中で失敗した場合でも新しいバックアップが残るよう、古い順に削除する。
-    for path in expired_backups {
-        match fs::remove_file(path) {
+    for backup in backups.iter().take(expired_count) {
+        match fs::remove_file(&backup.path) {
+            Ok(()) => println!("removed {}", backup.path.display()),
             // 別のプロセスが先に削除していた場合も、目的は達成されているため、エラーを無視する。
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            result => result?,
+            Err(error) => return Err(error),
         }
     }
 
     Ok(())
+}
+
+/// 引数で指定したディレクトリー内の、古いバックアップを削除する。
+///
+/// 終了コードは、成功した場合は 0、引数がディレクトリーの 1 つのみでない場合は 2、ディレクトリーの
+/// 読み取りやファイルの削除に失敗した場合は 1 とする。引数の誤りと失敗の内容は、標準エラー出力に
+/// 出力する。
+fn main() -> ExitCode {
+    // プログラム名を除いた引数が、ディレクトリーの 1 つのみであることを確かめる。そうでない場合は、
+    // 使い方を示して終了する。
+    let arguments = env::args_os().skip(1).collect::<Vec<_>>();
+    let [directory] = arguments.as_slice() else {
+        eprintln!("usage: prune-backups <directory>");
+        return ExitCode::from(USAGE_ERROR_EXIT_CODE);
+    };
+    let directory = Path::new(directory);
+
+    // 失敗した場合は、どのディレクトリーで失敗したかを示して終了する。
+    if let Err(error) = remove_old_backups(directory) {
+        eprintln!(
+            "error: failed to remove old backups in {}: {error}",
+            directory.display()
+        );
+        return ExitCode::FAILURE;
+    }
+
+    ExitCode::SUCCESS
 }
 ```
