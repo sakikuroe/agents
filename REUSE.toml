@@ -4,7 +4,9 @@ version = 1
 path = [
     ".github/workflows/reuse.yml",
     "README.md",
+    "skills/charts/**",
     "skills/commit/**",
+    "skills/diagrams/**",
     "skills/issue/**",
     "skills/pull-request/**",
     "skills/rust/SKILL.md",
