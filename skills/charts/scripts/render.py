@@ -74,7 +74,6 @@ def run_program(source: Path) -> list[Figure]:
     """
     sys.path.insert(0, str(source.parent))
     LatexManager.__init__ = start_manager
-    plt.show = ignore_show
     with contextlib.redirect_stdout(sys.stderr):
         runpy.run_path(str(source), run_name="__main__")
     return [plt.figure(number) for number in plt.get_fignums()]
@@ -89,10 +88,6 @@ def start_manager(self: LatexManager) -> None:
     self.tmpdir = self._tmpdir.name
     self.latex = None  # 初めて寸法を測るときに起動される
     self._get_box_metrics = functools.lru_cache(self._get_box_metrics)
-
-
-def ignore_show(*_: object, **__: object) -> None:
-    """plt.show の代わり。コンテナの中には画面がないので、何もしない。"""
 
 
 def typeset(figures: list[Figure], folder: Path) -> Path:
