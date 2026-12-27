@@ -7,8 +7,16 @@ import functools
 from collections.abc import Callable
 from typing import Any
 
-# 同じことを、別の名前でも指定できる引数。別の名前で指定されていたら、既定値を足さない。
-OTHER_NAMES = {"linewidth": "lw", "linestyle": "ls", "edgecolor": "ec", "facecolor": "color"}
+# 同じことを指定する引数の名前の組。組のどれかの名前で指定されていたら、既定値を足さない。
+# color は塗りの色も決めるので、facecolor の組にも入れる。
+SAME_NAMES = (
+    {"linewidth", "linewidths", "lw"},
+    {"linestyle", "linestyles", "ls"},
+    {"edgecolor", "edgecolors", "ec"},
+    {"facecolor", "facecolors", "fc", "color"},
+    {"color", "c"},
+    {"ncols", "ncol"},
+)
 
 
 def customize(
@@ -32,8 +40,9 @@ def customize(
         """既定値を足して元の命令を呼び、仕上げをする。"""
         given = list(defaults)[:1] if place and len(args) >= place else []
         for key, value in defaults.items():
-            if key not in given and OTHER_NAMES.get(key) not in options:
-                options.setdefault(key, value(options) if callable(value) else value)
+            if key in given or any(key in names and names & options.keys() for names in SAME_NAMES):
+                continue
+            options.setdefault(key, value(options) if callable(value) else value)
 
         result = original(self, *args, **options)
         changed = after(self, result) if after else None
