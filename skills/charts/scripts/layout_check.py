@@ -127,9 +127,13 @@ def _check_names(rows: list[Row]) -> list[str]:
         # 差がわずかなものまで数えないように、4 分の 3 より近いものに限る。
         own = min(_gap(area, places[text]) for area in areas)
         for other, place in places.items():
-            is_near = other.axes is text.axes and min(_gap(area, place) for area in areas) < 0.75 * own
+            is_near = (
+                other.axes is text.axes and min(_gap(area, place) for area in areas) < 0.75 * own
+            )
             if is_near:
-                problems.append(f'the name "{_name(text)}" is closer to the point of "{_name(other)}"')
+                problems.append(
+                    f'the name "{_name(text)}" is closer to the point of "{_name(other)}"'
+                )
     return problems
 
 

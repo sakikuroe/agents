@@ -17,11 +17,24 @@ def single(usage):
 fig, ax = plt.subplots()
 usage = np.linspace(0, 0.9, 200)
 for waiting, color, name, side in (
-    (separate, "gray-400", "窓口ごとに並ぶ", "above left"), (single, "blue", "1 列に並ぶ", "below right")):
+    (separate, "gray-400", "窓口ごとに並ぶ", "above left"),
+    (single, "blue", "1 列に並ぶ", "below right"),
+):
     ax.plot(usage, waiting(usage), color=color, label=name)
     ax.plot(0.8, waiting(0.8), "o", color=color)
-    label(ax, f"{waiting(0.8):.1f}", (0.8, waiting(0.8)), side, "blue" if color == "blue" else "gray-600")
+    label(
+        ax,
+        f"{waiting(0.8):.1f}",
+        (0.8, waiting(0.8)),
+        side,
+        "blue" if color == "blue" else "gray-600",
+    )
 name_lines(ax)
 
-ax.set(xlim=(0, 0.9), ylim=(0, 10), xlabel="窓口が対応中の時間の割合", ylabel="平均の待ち時間 (対応 1 回分 = 1)")
+ax.set(
+    xlim=(0, 0.9),
+    ylim=(0, 10),
+    xlabel="窓口が対応中の時間の割合",
+    ylabel="平均の待ち時間 (対応 1 回分 = 1)",
+)
 ax.xaxis.set_major_formatter("{x:.0%}")

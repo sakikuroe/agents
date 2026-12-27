@@ -5,7 +5,8 @@ import numpy as np
 from figstyle import arrow, label, plane
 
 U, sizes, Vt = np.linalg.svd([[1.5, 0.2], [0.9, 1.0]])
-U, Vt = U * np.sign(np.diag(U)), np.sign(np.diag(U))[:, None] * Vt  # 向きの取り方は 2 通りあるので、1 つに決める
+# 向きの取り方は 2 通りあるので、1 つに決める
+U, Vt = U * np.sign(np.diag(U)), np.sign(np.diag(U))[:, None] * Vt
 angle = np.linspace(0, 2 * np.pi, 200)
 circle = np.array([np.cos(angle), np.sin(angle)])
 

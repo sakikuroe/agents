@@ -252,8 +252,7 @@ def table(
     shades = {row - 0.5: shade for row, shade in shades.items()} | {top: 900, bottom: 900}
     options = {"linewidth": 0.75, "clip_on": False, "in_layout": False, "zorder": 1}
     lines = [
-        ax.add_artist(Line2D([], [], color=GRAYS[shade], **options))
-        for shade in shades.values()
+        ax.add_artist(Line2D([], [], color=GRAYS[shade], **options)) for shade in shades.values()
     ]
     areas = {
         (i, j): ax.add_patch(
