@@ -24,7 +24,7 @@ description: >-
 
 ## 通常の matplotlib のコードとして書く
 
-グラフのプログラムは、次のように通常の matplotlib のコードとして記述します。`figstyle` は自動で読み込まれ、`savefig` を呼び出す必要もありません。
+グラフのプログラムは、次のように通常の matplotlib のコードとして記述します。`figstyle` は自動で読み込まれ、プログラムの終了時に残っている図は `scripts/build.py` がまとめて書き出すため、`savefig` と `plt.close` は呼び出さないでください。描画中はプロジェクトのフォルダーに書き込めないため `savefig` は失敗し、`plt.close` で閉じた図は書き出されません。
 
 ```python
 import matplotlib.pyplot as plt
