@@ -170,12 +170,21 @@ def figure_stems(source: Path, figures: list[Figure]) -> list[str]:
     """図ごとの、拡張子を除いたファイルの名前。
 
     図が 1 つなら、プログラムと同じ名前にする。2 つ以上なら、図に付けた名前か、1 から数えた番号を後ろに付ける。
+    ファイルの名前にできない名前の図や、同じ名前になる図があれば、エラーを表示して終了する。
     """
     if len(figures) == 1:
         return [source.stem]
-    return [
-        f"{source.stem}-{figure.get_label() or number}" for number, figure in enumerate(figures, 1)
-    ]
+    stems = []
+    for number, figure in enumerate(figures, 1):
+        label = figure.get_label()
+        # 「/」はフォルダーの区切りになり、改行やタブは、build.py に図の一覧を渡す行の形を崩す。
+        if "/" in label or not label.isprintable():
+            sys.exit(f"error: the figure name {label!r} cannot be used in a file name")
+        stem = f"{source.stem}-{label or number}"
+        if stem in stems:
+            sys.exit(f"error: two figures would both be saved as {stem}; give them different names")
+        stems.append(stem)
+    return stems
 
 
 def save_page(document: pdfium.PdfDocument, number: int, target: Path, *, svg: bool) -> None:
