@@ -14,12 +14,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Python の書き方と整形を確かめる。ruff の版と行の長さは、手元で確かめるときと同じにする
       - uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.8"
-          args: check --line-length 100
+          args: check
       - uses: astral-sh/ruff-action@278981a28ce3188b1e39527901f38254bf3aac89 # v4.1.0
         with:
           version: "0.17.8"
-          args: format --check --line-length 100
+          args: format --check
