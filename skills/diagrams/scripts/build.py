@@ -158,6 +158,9 @@ def container_command(source: Path, image: str, out_dir: Path, variables: list[s
     # フォルダーはコンテナの中でも同じ場所に置くので、エラーに出る場所がそのまま通じる。
     # 書き込めるのは途中のファイルの置き場所だけで、外への通信もできない。
     command = ["podman", "run", "--rm", "--init", "--network=none", f"--workdir={source.parent}"]
+    # SELinux が有効な環境 (Fedora など) でも、見せたフォルダーをコンテナから読めるようにする。
+    # マウントの指定に「:z」を付ける方法は、手元のファイルの SELinux のラベルを書き換えるので使わない。
+    command.append("--security-opt=label=disable")
     command += [f"--env={variable}" for variable in variables]
     command.append(f"--volume={out_dir}:{out_dir}")
     for folder in {project_root(source), SKILL_DIR}:
