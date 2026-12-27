@@ -34,8 +34,8 @@ from layout_check import find_layout_problems
 from preview import write_previews
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# LaTeX とフォントを入れたコンテナの名前。
-IMAGE = "diagrams:latest"
+# LaTeX とフォントを入れたコンテナの名前。ほかの用途のコンテナと重ならないよう、skill- を付ける。
+IMAGE = "skill-diagrams:latest"
 # 一覧に添える名前の書体。図と同じ書体を、コンテナに入れてある。
 HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 

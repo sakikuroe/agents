@@ -26,8 +26,8 @@ import sys
 from pathlib import Path
 
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# グラフを描く道具を入れたコンテナの名前。
-IMAGE = "charts:latest"
+# グラフを描く道具を入れたコンテナの名前。ほかの用途のコンテナと重ならないよう、skill- を付ける。
+IMAGE = "skill-charts:latest"
 
 
 def main() -> None:
