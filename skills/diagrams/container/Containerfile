@@ -1,5 +1,7 @@
-# 図を作る道具一式。版をすべて固定し、いつ組み直しても図の見た目が変わらないようにする。
-FROM docker.io/library/ubuntu:26.04
+# 図を作る道具一式。apt で入れるパッケージを除いて版を固定し、いつ組み直しても図の見た目が変わらないようにする。
+# apt のパッケージは、版を指定しても、新しい版が出ると配布元から消えて入れられなくなるので、固定しない。
+# 元にする Ubuntu は、タグの中身が差し替えられるので、digest で固定する。
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ENV DEBIAN_FRONTEND=noninteractive
 

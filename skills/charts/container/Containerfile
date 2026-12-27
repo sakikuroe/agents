@@ -1,5 +1,7 @@
-# 図を作る道具一式。版をすべて固定し、いつ組み直しても図の見た目が変わらないようにする。
-FROM docker.io/library/ubuntu:26.04
+# 図を作る道具一式。apt で入れるパッケージを除いて版を固定し、いつ組み直しても図の見た目が変わらないようにする。
+# apt のパッケージは、版を指定しても、新しい版が出ると配布元から消えて入れられなくなるので、固定しない。
+# 元にする Ubuntu は、タグの中身が差し替えられるので、digest で固定する。
+FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -65,10 +67,14 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends poppler-utils \
   && rm -rf /var/lib/apt/lists/*
 
-# グラフを描く Python の道具。グラフのプログラムで使うものが増えたら、ここに足す。
+# グラフを描く Python の道具。pip install の 1 行目がグラフのプログラムで使うもので、2 行目からは、それらが使うもの。
+# グラフのプログラムで使うものが増えたら、そのライブラリーと、それが新たに使うものを、版を付けて足す。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3-venv \
   && rm -rf /var/lib/apt/lists/* \
   && python3 -m venv /opt/python \
-  && /opt/python/bin/pip install --no-cache-dir matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pillow==13.0.0 pypdfium2==5.16.0 \
+  && /opt/python/bin/pip install --no-cache-dir \
+    matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pillow==13.0.0 pypdfium2==5.16.0 \
+    contourpy==1.4.0 cycler==0.12.1 fonttools==4.69.1 kiwisolver==1.5.1 packaging==26.4 \
+    pyparsing==3.3.4 python-dateutil==4.0.0 tzdata==2026.6 \
   && /opt/python/bin/python -c 'import matplotlib.pyplot'
