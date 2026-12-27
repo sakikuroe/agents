@@ -201,9 +201,11 @@ def _legend_anchor(options: dict[str, Any]) -> tuple[float, float] | None:
 def _beside(options: dict[str, Any]) -> Axes | None:
     """カラーバーの置き場所。1 つのグラフに添えるときは、グラフと同じ高さにそろえる。
 
-    ほかのとき (複数のグラフに添える、書き手が向きや場所を選ぶ) は、None を返して matplotlib に任せる。
+    ほかのとき (複数のグラフに添える、書き手が向きや場所、大きさを選ぶ) は、None を返して matplotlib に任せる。
     """
-    if isinstance(options.get("ax"), Axes) and not {"location", "orientation"} & options.keys():
+    # 置き場所を渡すと、matplotlib は大きさや間隔の指定を黙って捨てるので、それらが指定されたときも任せる。
+    chosen = {"location", "orientation", "fraction", "shrink", "aspect", "pad", "anchor", "panchor"}
+    if isinstance(options.get("ax"), Axes) and not chosen & options.keys():
         # グラフの幅の 4% だけ右に空けて、幅 4% の帯を置く。
         return options["ax"].inset_axes((1.04, 0, 0.04, 1))
     return None
