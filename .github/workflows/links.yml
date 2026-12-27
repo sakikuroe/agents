@@ -15,7 +15,7 @@ jobs:
         with:
           persist-credentials: false
       # Markdown の中の、リポジトリのファイルと見出しへのリンクを確かめる。
-      # 外のサイトへのリンクは、相手のサイトの都合で失敗することがあるので確かめない (--offline)
+      # 外のサイトへのリンクは、相手のサイトの都合で失敗することがあるので確かめない (--offline)。
       - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
         with:
           lycheeVersion: v0.24.2
