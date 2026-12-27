@@ -71,11 +71,17 @@ def run_program(source: Path) -> list[Figure]:
     """グラフのプログラムを実行し、作られた図を番号の順に返す。図がなければ、空のリストを返す。
 
     プログラムが同じ場所のほかの .py を読み込めるように、sys.path を書き換える。matplotlib の一部も差し替える。
+    プログラムが sys.exit で終わっても、0 か None で終わったなら図を集め、ほかの値ならエラーを表示して終了する。
     """
     sys.path.insert(0, str(source.parent))
     LatexManager.__init__ = start_manager
     with contextlib.redirect_stdout(sys.stderr):
-        runpy.run_path(str(source), run_name="__main__")
+        try:
+            runpy.run_path(str(source), run_name="__main__")
+        except SystemExit as end:
+            # sys.exit(main()) で終わるプログラムもあるので、正常に終わったときは、そのまま図を集める。
+            if end.code not in (0, None):
+                sys.exit(f"error: the script stopped with sys.exit({end.code!r})")
     return [plt.figure(number) for number in plt.get_fignums()]
 
 
