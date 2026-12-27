@@ -29,9 +29,10 @@ def customize(
 ) -> None:
     """クラス owner の命令 name を、既定値と仕上げを足したものに差し替える。
 
-    defaults は、引数の名前と既定値。既定値が関数なら、書き手の指定 (辞書) を渡して値を決める。place は、最初の
-    既定値を名前なしで渡せる位置で、self を除いて 1 から数える。after は、描いた後に行う仕上げ。命令を呼ばれた
-    オブジェクトと、命令の結果を受け取り、None 以外を返すと、命令の結果がそれに置き換わる。
+    defaults は、引数の名前と既定値。既定値が関数なら、書き手の指定 (辞書) を渡して値を決め、None が返れば
+    既定値を足さない。place は、最初の既定値を名前なしで渡せる位置で、self を除いて 1 から数える。after は、
+    描いた後に行う仕上げ。命令を呼ばれたオブジェクトと、命令の結果を受け取り、None 以外を返すと、命令の結果が
+    それに置き換わる。
     """
     original = getattr(owner, name)
 
@@ -42,7 +43,9 @@ def customize(
         for key, value in defaults.items():
             if key in given or any(key in names and names & options.keys() for names in SAME_NAMES):
                 continue
-            options.setdefault(key, value(options) if callable(value) else value)
+            value = value(options) if callable(value) else value
+            if value is not None:
+                options.setdefault(key, value)
 
         result = original(self, *args, **options)
         changed = after(self, result) if after else None

@@ -14,7 +14,7 @@ from collections.abc import Callable, Iterable
 from typing import Any
 
 import numpy as np
-from matplotlib import category
+from matplotlib import category, rcParams
 from matplotlib.artist import Artist
 from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
@@ -73,6 +73,16 @@ def _bar_edge(options: dict[str, Any]) -> str | None:
 def _bar_edge_width(options: dict[str, Any]) -> float | None:
     """積み上げた棒を区切る線の太さ。"""
     return 1 if _is_stacked(options) else None
+
+
+def _hist_edge(options: dict[str, Any]) -> str | None:
+    """ヒストグラムの棒は、白い線で区切る。輪郭だけを描く step では、白い線は背景と同じ色で見えないので、変えない。"""
+    return None if options.get("histtype") == "step" else "white"
+
+
+def _hist_edge_width(options: dict[str, Any]) -> float:
+    """ヒストグラムの棒を区切る線の太さ。step では輪郭がグラフの線になるので、折れ線と同じ太さにする。"""
+    return rcParams["lines.linewidth"] if options.get("histtype") == "step" else 1
 
 
 def _write_values(original: Callable[..., list[Annotation]]) -> Callable[..., list[Annotation]]:
@@ -223,7 +233,7 @@ customize(
 customize(Axes, "barh", place=3, height=0.5)
 customize(Axes, "grouped_bar", group_spacing=0.8, bar_spacing=0.06)
 Axes.bar_label = _write_values(Axes.bar_label)
-customize(Axes, "hist", edgecolor="white", linewidth=1, after=_restore_ticks)
+customize(Axes, "hist", edgecolor=_hist_edge, linewidth=_hist_edge_width, after=_restore_ticks)
 customize(Axes, "boxplot", widths=0.4, after=_hide_ticks)
 for _name in ("imshow", "pcolormesh", "contourf"):
     customize(Axes, _name, after=_fill_frame)
