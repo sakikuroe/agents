@@ -1,0 +1,21 @@
+\documentclass[tikz, border=16bp]{standalone}
+\usepackage{figstyle}
+\begin{document}
+\begin{steps}{4}
+\begin{tikzpicture}[x=40bp, y=72bp]
+\node[figure title, anchor=west] at (-2,-0.3) {55 を探す};
+\foreach \row/\total/\offset/\values/\middle/\result in {
+    1/15/0/{3, 7, 12, 18, 21, 26, 33, 37, 42, 48, 55, 61, 68, 74, 90}/37/37 < 55,
+    2/7/8/{42, 48, 55, 61, 68, 74, 90}/61/61 > 55,
+    3/3/8/{42, 48, 55}/48/48 < 55,
+    4/1/10/{55}/55/見つかった} {
+  \begin{scope}[from step=\row, shift={(0,-\row)}]
+    \node[anchor=west] at (-2,0) {\row{} 回目};
+    \foreach \value [count=\i from \offset] in \values
+      \node[cell, when={\value=\middle}{blue-main, name=middle}] at (\i,0) {\value};
+    \node[note, below=5bp of middle] {\result};
+    \node[anchor=west] at (15,0) {候補 \total{} 個};
+  \end{scope}}
+\end{tikzpicture}
+\end{steps}
+\end{document}

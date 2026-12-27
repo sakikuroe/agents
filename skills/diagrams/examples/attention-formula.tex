@@ -1,0 +1,21 @@
+\documentclass[tikz, border=16bp]{standalone}
+\usepackage{figstyle}
+\begin{document}
+\begin{tikzpicture}
+\node[size=28] at (0,0) {$\displaystyle
+  \operatorname{Attention}(Q, K, V) =
+  \term{softmax}{\operatorname{softmax}}\left(
+    \frac{\term{score}{QK^\top}}{\term{scale}{\sqrt{d_k}}}
+  \right)\term{value}{V}$};
+
+\node[highlight, purple-mid, fit=(softmax)] {};
+\node[highlight, blue-mid, fit=(score)] {};
+\node[highlight, amber-mid, fit=(scale)] {};
+\node[highlight, green-mid, fit=(value)] {};
+
+\draw[guide] (score.north) -- ++(0,30bp) node[above, strong=13, blue-deep] {近さ\subtext{単語どうしの内積}};
+\draw[guide] (scale.south) -- ++(0,-30bp) node[below, strong=13, amber-deep] {調整\subtext{値が大きくなりすぎるのを防ぐ}};
+\draw[guide] (softmax.south) |- ++(-30bp,-60bp) node[left, strong=13, purple-deep] {重み\subtext{合計が 1 になるように直す}};
+\draw[guide] (value.north) |- ++(30bp,60bp) node[right, strong=13, green-deep] {中身\subtext{重みに応じて混ぜ合わせる}};
+\end{tikzpicture}
+\end{document}
