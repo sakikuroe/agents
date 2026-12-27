@@ -202,7 +202,7 @@ def remove_stale(source: Path, record: Path, written: list[str]) -> None:
 
     消すのは記録にある名前だけなので、書き手が自分で置いたファイルは、似た名前でも残る。
     """
-    previous = record.read_text().split() if record.exists() else []
+    previous = record.read_text().splitlines() if record.exists() else []
     for name in sorted(set(previous) - set(written)):
         old = source.with_name(name)
         if old.is_file():
