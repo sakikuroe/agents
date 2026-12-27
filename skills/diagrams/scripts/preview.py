@@ -32,7 +32,9 @@ def write_previews(
     changed, made = [], set()
     for number, (page, name) in enumerate(zip(document, names, strict=True)):
         image = folder / f"{name}.png"
-        data = _png(page.render(scale=scale).to_pil())
+        buffer = io.BytesIO()
+        page.render(scale=scale).to_pil().save(buffer, "PNG")
+        data = buffer.getvalue()
         if not image.exists() or image.read_bytes() != data:
             image.write_bytes(data)
             changed.append(number)
@@ -42,14 +44,19 @@ def write_previews(
     if len(names) == 1:
         report = [f"preview: {folder / names[0]}.png" + ("" if changed else " (unchanged)")]
     else:
+        # 変わったページは名前を並べて示す。全部のときと 1 つもないときは、名前を並べずにそう書く。
+        if len(changed) in (0, len(names)):
+            summary = "all pages" if changed else "nothing"
+        else:
+            summary = ", ".join(names[number] for number in changed)
         report = [
             f"previews: {folder / names[0]}.png ... {names[-1]}.png",
-            "changed since the last build: " + _describe(changed, names),
+            f"changed since the last build: {summary}",
         ]
         for start in range(0, len(names), PER_SHEET):
             pages = range(start, min(start + PER_SHEET, len(names)))
             sheet = folder / f"overview-{start // PER_SHEET + 1}.png"
-            sheet.write_bytes(_png(_draw_sheet(document, names, pages, font)))
+            _draw_sheet(document, names, pages, font).save(sheet)
             made.add(sheet)
             if set(pages) & set(changed):
                 report.append(f"overview: {sheet} ({names[pages[0]]} ... {names[pages[-1]]})")
@@ -58,13 +65,6 @@ def write_previews(
     for old in set(folder.glob("*.png")) - made:
         old.unlink()
     return report
-
-
-def _describe(changed: list[int], names: list[str]) -> str:
-    """変わったページを、名前を並べた文字列にする。全部のときと 1 つもないときは、名前を並べずにそう書く。"""
-    if len(changed) in (0, len(names)):
-        return "all pages" if changed else "nothing"
-    return ", ".join(names[number] for number in changed)
 
 
 def _draw_sheet(
@@ -95,10 +95,3 @@ def _draw_sheet(
         zoom = min((width - gap) / page_width, height / page_height)
         sheet.paste(document[number].render(scale=zoom).to_pil(), (round(left), round(top + title)))
     return sheet
-
-
-def _png(image: Image.Image) -> bytes:
-    """画像を PNG のバイト列にする。"""
-    buffer = io.BytesIO()
-    image.save(buffer, "PNG")
-    return buffer.getvalue()

@@ -101,7 +101,7 @@ def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> 
 
     # 1 までのはみ出しは、縁をまたいでいるとはみなさず、縁に近すぎるほうに数える。
     for text, area in labels:
-        paddings = [_padding(surface, area) for surface in _behind(shapes.surfaces, area)]
+        paddings = _paddings(shapes.surfaces, area)
         if any(padding < -1 for padding in paddings):
             problems.append(f'the text "{text}" crosses the edge of a box or an area')
         elif any(padding < MIN_PADDING for padding in paddings):
@@ -130,15 +130,14 @@ def _check_boxes(boxes: list[Box], shapes: Shapes) -> list[str]:
 
 def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
     """箱を横切る線、短すぎる矢印、矢印どうしの交差、番号の丸に接する矢印を調べる。"""
-    # 矢印は、終点に矢尻の先端がある線。矢尻も「く」の字の線として lines に入っているので、分けておく。
+    # 矢尻も線として lines に入っているので、分けておく。矢尻は、長さの等しい 2 本の線が「く」の字につながった形。
     lines = shapes.lines
-    heads = [line for line in lines if _is_arrow_head(line)]
-    tips = [head[1] for head in heads]
-    arrows = [
-        line
-        for line in lines
-        if not _is_arrow_head(line) and any(abs(line[-1] - tip) < 3 for tip in tips)
-    ]
+    heads, shafts = [], []
+    for line in lines:
+        is_head = len(line) == 3 and abs(abs(line[1] - line[0]) - abs(line[2] - line[1])) < 0.1
+        (heads if is_head else shafts).append(line)
+    # 矢印は、終点に矢尻の先端がある線。
+    arrows = [line for line in shafts if any(abs(line[-1] - tip) < 3 for _, tip, _ in heads)]
 
     # 両端とも箱の中にある線は、箱の中に描いたものなので、横切っているとはみなさない。
     problems = []
@@ -149,8 +148,9 @@ def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
             drawn_inside = around.contains(start) and around.contains(end)
             if _crosses(line, area.widen(-3)) and not drawn_inside:
                 problems.append(f'a line runs through the box "{name}"')
-        if line in arrows and _length(line) < MIN_ARROW:
-            near = min(boxes, key=lambda box: _distance(box.area, start), default=None)
+        length = sum(abs(b - a) for a, b in pairwise(line))
+        if line in arrows and length < MIN_ARROW:
+            near = min(boxes, key=lambda box: abs(box.area.center - start), default=None)
             place = f' near the box "{near.name}"' if near else ""
             problems.append(f"an arrow is too short{place}")
 
@@ -285,26 +285,18 @@ def _find_boxes(surfaces: list[Rect], texts: list[Label]) -> list[Box]:
     return boxes
 
 
-def _behind(surfaces: list[Rect], area: Rect) -> list[Rect]:
-    """文字の範囲 area のすぐ後ろに見えている面を、手前から順に返す。"""
-    # 文字を丸ごと囲む面があれば、それより奥の面は隠れているので、そこで止める。
-    visible = []
+def _paddings(surfaces: list[Rect], area: Rect) -> list[float]:
+    """文字の範囲 area のすぐ後ろに見えている面ごとに、縁から文字までの最も狭い空き。はみ出していれば負になる。"""
+    # 手前の面から順に見る。文字を丸ごと囲む面があれば、それより奥の面は隠れているので、そこで止める。
+    paddings = []
     for surface in reversed(surfaces):
         if surface.intersects(area):
-            visible.append(surface)
+            left, right = area.x0 - surface.x0, surface.x1 - area.x1
+            above, below = area.y0 - surface.y0, surface.y1 - area.y1
+            paddings.append(min(left, right, above, below))
             if surface.contains(area):
                 break
-    return visible
-
-
-def _padding(surface: Rect, area: Rect) -> float:
-    """面の縁から、中の文字までの空きのうち、最も狭いもの。文字がはみ出していれば負になる。"""
-    return min(
-        area.x0 - surface.x0,
-        area.y0 - surface.y0,
-        surface.x1 - area.x1,
-        surface.y1 - area.y1,
-    )
+    return paddings
 
 
 def _last_bend(items: list[tuple]) -> tuple[Point, Point] | None:
@@ -351,18 +343,3 @@ def _separates(start: Point, end: Point, p: Point, q: Point) -> bool:
         for point in (p, q)
     ]
     return min(sides) < -1 and max(sides) > 1
-
-
-def _length(line: Line) -> float:
-    """折れ線の長さ。"""
-    return sum(abs(end - start) for start, end in pairwise(line))
-
-
-def _is_arrow_head(line: Line) -> bool:
-    """長さの等しい 2 本の線が「く」の字につながった形か。"""
-    return len(line) == 3 and abs(abs(line[1] - line[0]) - abs(line[2] - line[1])) < 0.1
-
-
-def _distance(area: Rect, point: Point) -> float:
-    """範囲の中心から点までの距離。"""
-    return abs(area.center - point)

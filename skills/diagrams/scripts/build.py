@@ -54,10 +54,10 @@ def main() -> None:
     out_dir = folder / "build"
     pdf = source.with_suffix(".pdf")
     shutil.copyfile(compile_pdf(source, image, out_dir), pdf)
-    report(pdf, folder, image, scale=args.scale)
+    names = report(pdf, folder, image, scale=args.scale)
     written = [pdf.name]
     if args.svg:
-        svgs = write_svgs(pdf, image, out_dir)
+        svgs = write_svgs(pdf, names, image, out_dir)
         print(*svgs, sep="\n")
         written += [svg.name for svg in svgs]
     remove_stale(source, folder / "written.txt", written)
@@ -229,19 +229,18 @@ def find_error(log: str) -> str:
     return log[-2000:]
 
 
-def page_names(pdf: Path, pages: int) -> list[str]:
-    """ページごとの、拡張子を除いたファイルの名前。複数ページなら、PDF の名前に、1 から数えた番号を付ける。"""
-    if pages == 1:
-        return [pdf.stem]
-    return [f"{pdf.stem}-{number}" for number in range(1, pages + 1)]
+def report(pdf: Path, folder: Path, image: str, *, scale: float) -> list[str]:
+    """できた PDF の寸法、確認用の画像の場所、配置の警告を表示する。画像は folder に書き出す。
 
-
-def report(pdf: Path, folder: Path, image: str, *, scale: float) -> None:
-    """できた PDF の寸法、確認用の画像の場所、配置の警告を表示する。画像は folder に書き出す。"""
+    戻り値はページごとの名前で、画像と SVG のファイルの名前 (拡張子を除く) になる。
+    """
     with pdfium.PdfDocument(pdf) as document:
         width, height = (side / 72 * 25.4 for side in document[0].get_size())
         print(f"{pdf} ({width:.0f} x {height:.0f} mm)")
-        names = page_names(pdf, len(document))
+        # 複数ページなら、PDF の名前に、1 から数えた番号を付ける。
+        names = [pdf.stem]
+        if len(document) > 1:
+            names = [f"{pdf.stem}-{number}" for number in range(1, len(document) + 1)]
         # 一覧を作るのは複数ページのときだけなので、書体もそのときだけ取り出す。
         font = heading_font(pdf, image, folder / "build") if len(document) > 1 else None
         print(*write_previews(document, names, folder, scale=scale, font=font), sep="\n")
@@ -249,6 +248,7 @@ def report(pdf: Path, folder: Path, image: str, *, scale: float) -> None:
         for number, page in enumerate(document, 1):
             for problem in find_layout_problems(page):
                 print(f"warning: page {number}: {problem}", file=sys.stderr)
+    return names
 
 
 def heading_font(pdf: Path, image: str, out_dir: Path) -> Path | None:
@@ -262,14 +262,11 @@ def heading_font(pdf: Path, image: str, out_dir: Path) -> Path | None:
     return font
 
 
-def write_svgs(pdf: Path, image: str, out_dir: Path) -> list[Path]:
-    """PDF の各ページを、PDF と同じ場所に SVG で書き出し、その場所を返す。
+def write_svgs(pdf: Path, names: list[str], image: str, out_dir: Path) -> list[Path]:
+    """PDF の各ページを、PDF と同じ場所に「名前.svg」で書き出し、その場所を返す。names はページごとの名前。
 
     SVG はコンテナの中の pdftocairo が作る。失敗したら、エラーを表示して終了する。
     """
-    # 図のある場所は、コンテナからは書き込めないので、いったん out_dir に書いてから移す。
-    with pdfium.PdfDocument(pdf) as document:
-        names = page_names(pdf, len(document))
     # pdftocairo は 1 回に 1 ページだけ SVG にするので、ページの数だけ呼ぶ。引数は PDF と、各ページの書き出し先。
     script = """
         pdf=$1; shift
@@ -279,6 +276,7 @@ def write_svgs(pdf: Path, image: str, out_dir: Path) -> list[Path]:
             page=$((page + 1))
         done
     """
+    # 図のある場所は、コンテナからは書き込めないので、いったん out_dir に書いてから移す。
     drafts = [out_dir / f"{name}.svg" for name in names]
     command = [*container_command(pdf, image, out_dir, []), "sh", "-c", script, "sh", str(pdf)]
     result = subprocess.run(
