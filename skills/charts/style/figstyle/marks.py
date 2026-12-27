@@ -19,7 +19,7 @@ from matplotlib.artist import Artist
 from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
 from matplotlib.colorbar import Colorbar
-from matplotlib.container import BarContainer, ErrorbarContainer
+from matplotlib.container import BarContainer
 from matplotlib.figure import FigureBase
 from matplotlib.lines import Line2D
 from matplotlib.markers import MarkerStyle
@@ -65,26 +65,6 @@ def _is_stacked(options: dict[str, Any]) -> bool:
     return start is not None and bool(np.any(start))
 
 
-def _bar_edge(options: dict[str, Any]) -> str | None:
-    """積み上げた棒は、白い線で区切る。"""
-    return "white" if _is_stacked(options) else None
-
-
-def _bar_edge_width(options: dict[str, Any]) -> float | None:
-    """積み上げた棒を区切る線の太さ。"""
-    return 1 if _is_stacked(options) else None
-
-
-def _hist_edge(options: dict[str, Any]) -> str | None:
-    """ヒストグラムの棒は、白い線で区切る。輪郭だけを描く step では、白い線は背景と同じ色で見えないので、変えない。"""
-    return None if options.get("histtype") == "step" else "white"
-
-
-def _hist_edge_width(options: dict[str, Any]) -> float:
-    """ヒストグラムの棒を区切る線の太さ。step では輪郭がグラフの線になるので、折れ線と同じ太さにする。"""
-    return rcParams["lines.linewidth"] if options.get("histtype") == "step" else 1
-
-
 def _write_values(original: Callable[..., list[Annotation]]) -> Callable[..., list[Annotation]]:
     """棒に値を書く。棒の中に書く文字は、棒の色に合わせて白か黒にする。
 
@@ -121,16 +101,6 @@ def _write_values(original: Callable[..., list[Annotation]]) -> Callable[..., li
     return draw
 
 
-def _restore_ticks(ax: Axes, _: Any) -> None:
-    """ヒストグラムの横軸に、目盛りの線を引く。hist は中で bar を呼ぶので、_stand_bars が線を消している。"""
-    ax.tick_params(axis="x", length=4)
-
-
-def _hide_ticks(ax: Axes, _: Any) -> None:
-    """箱ひげ図の、名前の並ぶ横軸の、目盛りの線を消す。"""
-    ax.tick_params(axis="x", length=0)
-
-
 # ======== 線と点 ========
 class _Loose(TransformedBbox):
     """グラフの枠を少し広げた範囲。軸の端にある点が、半分に切れるのを防ぐ。"""
@@ -159,27 +129,11 @@ def _ring_markers(ax: Axes, lines: Iterable[Line2D]) -> None:
             line.set(markeredgecolor="white", markeredgewidth=0.75)
 
 
-def _ring_errorbar(ax: Axes, bars: ErrorbarContainer) -> None:
-    """errorbar の点も、plot の点と同じように縁取る。"""
-    # 先頭の要素が、点をつなぐ線。点も線も描かないときは None になる。
-    _ring_markers(ax, [line for line in bars[:1] if line])
-
-
 def _spread_points(ax: Axes, points: PathCollection) -> None:
     """散布図では、縦と横のどちらの値も読めるように、両方の目盛り線を引く。名前の並ぶ軸があるときは、変えない。"""
     _loosen(ax, points)
     if not any(isinstance(axis.units, category.UnitData) for axis in (ax.xaxis, ax.yaxis)):
         ax.grid(True)
-
-
-def _point_edge(options: dict[str, Any]) -> str | None:
-    """散布図の点を、白く縁取る。x や + のように線だけの点は、縁の色が点の色になるので、変えない。"""
-    return "white" if MarkerStyle(options.get("marker") or "o").is_filled() else None
-
-
-def _set_end(_: Axes, line: Line2D, *, end: str) -> None:
-    """端から端まで引いた線に、名前を書く側を記録する。"""
-    line._end = end
 
 
 # ======== 面 ========
@@ -193,11 +147,6 @@ def _fill_frame(ax: Axes, _: Any) -> None:
 
 
 # ======== 凡例とカラーバー ========
-def _legend_anchor(options: dict[str, Any]) -> tuple[float, float] | None:
-    """凡例の右下の角を、グラフの枠の右上の角に合わせる。書き手が別の場所を選んだら、何もしない。"""
-    return (1, 1) if options["loc"] == "lower right" else None
-
-
 def _beside(options: dict[str, Any]) -> Axes | None:
     """カラーバーの置き場所。1 つのグラフに添えるときは、グラフと同じ高さにそろえる。
 
@@ -220,27 +169,54 @@ def _trim_colorbar(_: FigureBase, bar: Colorbar) -> None:
 
 # ======== 命令の差し替え ========
 customize(Axes, "plot", after=_ring_markers)
-customize(Axes, "errorbar", elinewidth=1.5, after=_ring_errorbar)
-customize(Axes, "scatter", linewidths=0.75, edgecolors=_point_edge, after=_spread_points)
+# errorbar の結果の先頭が、点をつなぐ線。点も線も描かないときは None になる。
+customize(
+    Axes,
+    "errorbar",
+    elinewidth=1.5,
+    after=lambda ax, bars: _ring_markers(ax, [line for line in bars[:1] if line]),
+)
+# 点を白く縁取る。x や + のように線だけの点は、縁の色が点の色になるので、変えない。
+customize(
+    Axes,
+    "scatter",
+    linewidths=0.75,
+    edgecolors=lambda options: (
+        "white" if MarkerStyle(options.get("marker") or "o").is_filled() else None
+    ),
+    after=_spread_points,
+)
 customize(Axes, "fill_between", linewidth=0)
+# 積み上げた棒は、白い線で区切る。
 customize(
     Axes,
     "bar",
     place=3,
     width=0.5,
-    edgecolor=_bar_edge,
-    linewidth=_bar_edge_width,
+    edgecolor=lambda options: "white" if _is_stacked(options) else None,
+    linewidth=lambda options: 1 if _is_stacked(options) else None,
     after=_stand_bars,
 )
 customize(Axes, "barh", place=3, height=0.5)
 customize(Axes, "grouped_bar", group_spacing=0.8, bar_spacing=0.06)
 Axes.bar_label = _write_values(Axes.bar_label)
-customize(Axes, "hist", edgecolor=_hist_edge, linewidth=_hist_edge_width, after=_restore_ticks)
-customize(Axes, "boxplot", widths=0.4, after=_hide_ticks)
+# ヒストグラムの棒は、白い線で区切る。輪郭だけを描く step では、白い線は見えないので、色は変えず、折れ線と同じ
+# 太さにする。hist は中で bar を呼び、_stand_bars が目盛りの線を消すので、横軸の線を引き直す。
+customize(
+    Axes,
+    "hist",
+    edgecolor=lambda options: None if options.get("histtype") == "step" else "white",
+    linewidth=lambda options: (
+        rcParams["lines.linewidth"] if options.get("histtype") == "step" else 1
+    ),
+    after=lambda ax, _: ax.tick_params(axis="x", length=4),
+)
+# 箱ひげ図の横軸には名前が並ぶので、目盛りの線を消す。
+customize(Axes, "boxplot", widths=0.4, after=lambda ax, _: ax.tick_params(axis="x", length=0))
 for _name in ("imshow", "pcolormesh", "contourf"):
     customize(Axes, _name, after=_fill_frame)
 
-# 目標や節目を示す線。
+# 目標や節目を示す線。名前を書く側を、線に記録する。
 for _name, _end in {"axhline": "right", "axvline": "top"}.items():
     customize(
         Axes,
@@ -249,13 +225,19 @@ for _name, _end in {"axhline": "right", "axvline": "top"}.items():
         linewidth=1,
         linestyle="--",
         zorder=1.5,
-        after=functools.partial(_set_end, end=_end),
+        after=lambda _, line, end=_end: setattr(line, "_end", end),
     )
 
 # 期間や範囲を示す帯。
 for _name in ("axhspan", "axvspan"):
     customize(Axes, _name, facecolor="gray-50", linewidth=0, zorder=0.4)
 
-# 凡例は、グラフの右上に 1 行で置く。
-customize(Axes, "legend", ncols=99, loc="lower right", bbox_to_anchor=_legend_anchor)
+# 凡例は、右下の角をグラフの枠の右上の角に合わせ、1 行で置く。書き手が別の場所を選んだら、合わせない。
+customize(
+    Axes,
+    "legend",
+    ncols=99,
+    loc="lower right",
+    bbox_to_anchor=lambda options: (1, 1) if options["loc"] == "lower right" else None,
+)
 customize(FigureBase, "colorbar", place=2, cax=_beside, aspect=28, pad=0.03, after=_trim_colorbar)

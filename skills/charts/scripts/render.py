@@ -58,7 +58,14 @@ def main() -> None:
     stems = figure_stems(args.source, figures)
     with pdfium.PdfDocument(book) as document:
         for number, (stem, warnings) in enumerate(zip(stems, problems, strict=True)):
-            save_page(document, number, out_dir / stem, svg=args.svg)
+            # 1 ページだけの PDF に分ける。名前に「.」が入ることもあるので、with_suffix は使わない。
+            pdf = out_dir / f"{stem}.pdf"
+            with pdfium.PdfDocument.new() as single:
+                single.import_pages(document, [number])
+                single.save(pdf)
+            if args.svg:
+                subprocess.run(["pdftocairo", "-svg", pdf, out_dir / f"{stem}.svg"], check=True)
+
             width, height = (side / 72 * 25.4 for side in document[number].get_size())
             print(f"{stem}\t{width:.0f} x {height:.0f} mm")
             for warning in warnings:
@@ -186,20 +193,6 @@ def figure_stems(source: Path, figures: list[Figure]) -> list[str]:
             sys.exit(f"error: two figures would both be saved as {stem}; give them different names")
         stems.append(stem)
     return stems
-
-
-def save_page(document: pdfium.PdfDocument, number: int, target: Path, *, svg: bool) -> None:
-    """document の number 番目 (0 から数える) のページだけの PDF を書き出す。svg が真なら SVG も書き出す。
-
-    target は、拡張子を除いた書き出し先。
-    """
-    # 名前に「.」が入ることもあるので、with_suffix ではなく、後ろに拡張子を足す。
-    pdf = f"{target}.pdf"
-    with pdfium.PdfDocument.new() as single:
-        single.import_pages(document, [number])
-        single.save(pdf)
-    if svg:
-        subprocess.run(["pdftocairo", "-svg", pdf, f"{target}.svg"], check=True)
 
 
 if __name__ == "__main__":

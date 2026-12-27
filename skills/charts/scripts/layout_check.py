@@ -47,8 +47,7 @@ def find_layout_problems(figure: Figure) -> list[str]:
     for text in _visible_texts(figure):
         rows += [Row(text, area) for area in _row_areas(text, renderer)]
     problems = [
-        *_check_edges(rows, figure),
-        *_check_overlaps(rows),
+        *_check_texts(rows, figure),
         *_check_marks(rows, renderer),
         *_check_names(rows),
         *_check_points(figure),
@@ -57,24 +56,22 @@ def find_layout_problems(figure: Figure) -> list[str]:
     return list(dict.fromkeys(problems))
 
 
-def _check_edges(rows: list[Row], figure: Figure) -> list[str]:
-    """図の外へはみ出した文字を調べる。1/72 インチまでのはみ出しは許す。"""
+def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
+    """図の外へはみ出した文字と、文字どうしの重なりを調べる。"""
+    # 1/72 インチまでのはみ出しは許す。
     unit = figure.dpi / 72
     page = Bbox.from_extents(-unit, -unit, figure.bbox.x1 + unit, figure.bbox.y1 + unit)
-    return [
+    problems = [
         f'the text "{_name(text)}" sticks out of the figure'
         for text, area in rows
         if not _contains(page, area)
     ]
 
-
-def _check_overlaps(rows: list[Row]) -> list[str]:
-    """文字どうしの重なりを調べる。同じ文字の行どうしは比べない。"""
-    return [
-        f'the texts "{_name(a.text)}" and "{_name(b.text)}" overlap'
-        for a, b in combinations(rows, 2)
-        if a.text is not b.text and a.area.overlaps(b.area)
-    ]
+    # 同じ文字の行どうしは比べない。
+    for a, b in combinations(rows, 2):
+        if a.text is not b.text and a.area.overlaps(b.area):
+            problems.append(f'the texts "{_name(a.text)}" and "{_name(b.text)}" overlap')
+    return problems
 
 
 def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
@@ -124,16 +121,18 @@ def _check_names(rows: list[Row]) -> list[str]:
 
     problems = []
     for text, areas in names.items():
-        # 差がわずかなものまで数えないように、4 分の 3 より近いものに限る。
-        own = min(_gap(area, places[text]) for area in areas)
+        # 同じグラフの点ごとに、名前の範囲からの距離を求める。点が範囲の中にあれば 0 になる。
+        gaps = {}
         for other, place in places.items():
-            is_near = (
-                other.axes is text.axes and min(_gap(area, place) for area in areas) < 0.75 * own
-            )
-            if is_near:
-                problems.append(
-                    f'the name "{_name(text)}" is closer to the point of "{_name(other)}"'
-                )
+            if other.axes is text.axes:
+                outside = [np.maximum(area.min - place, place - area.max) for area in areas]
+                gaps[other] = min(np.hypot(*np.maximum(out, 0)) for out in outside)
+        # 差がわずかなものまで数えないように、4 分の 3 より近いものに限る。
+        problems += [
+            f'the name "{_name(text)}" is closer to the point of "{_name(other)}"'
+            for other, gap in gaps.items()
+            if gap < 0.75 * gaps[text]
+        ]
     return problems
 
 
@@ -289,11 +288,6 @@ def _contains(outer: Bbox, inner: Bbox) -> bool:
         and outer.y0 <= inner.y0
         and inner.y1 <= outer.y1
     )
-
-
-def _gap(area: Bbox, point: np.ndarray) -> float:
-    """範囲 area から点までの距離。点が中にあれば 0。"""
-    return float(np.hypot(*np.maximum(np.maximum(area.min - point, point - area.max), 0)))
 
 
 def _name(text: Text) -> str:

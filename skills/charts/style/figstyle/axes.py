@@ -243,20 +243,17 @@ def _round_end(original: Callable[..., Any]) -> Callable[..., Any]:
         if np.iterable(given[0]):
             given = [*given[0]]
 
-        # 指定のない側をデータの端で補って目盛りを求め、その端の目盛りを、指定のない側の範囲にする。
+        # 指定のない側を、データの端で仮に補って目盛りを求め、その端の目盛りに置き換える。
         locator, data = axis.get_major_locator(), getattr(ax.dataLim, f"interval{which}")
         one_side = given.count(None) == 1 and axis._get_autoscale_on()
         if one_side and isinstance(locator, _Ticks) and np.isfinite(data).all():
-            ticks = locator._raw_ticks(*_fill(given, data))
-            given = _fill(given, (ticks[0], ticks[-1]))
+            missing = given.index(None)
+            given[missing] = data[missing]
+            ticks = locator._raw_ticks(*given)
+            given[missing] = (ticks[0], ticks[-1])[missing]
         return original(ax, *given, **options)
 
     return draw
-
-
-def _fill(limits: list[Any], ends: Any) -> list[Any]:
-    """範囲 (下限, 上限) のうち、None の側を、ends の同じ側の値で補う。"""
-    return [end if limit is None else limit for limit, end in zip(limits, ends)]
 
 
 def _share_axes(_: Any, panels: Any) -> None:

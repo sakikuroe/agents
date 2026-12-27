@@ -352,21 +352,15 @@ def donut(
         fontsize=13,
     )
 
-    # 残りの名前は、輪の右と左に分け、それぞれ 1 列にそろえる。
-    others = [
-        (f"{name} {form.format(share[name])}", wedge)
-        for name, wedge in zip(share, wedges)
-        if name != main
-    ]
+    # 残りの名前は、扇形の中央の向きで輪の右と左に分け、それぞれ 1 列にそろえる。
     for side in (1, -1):
-        group = [(text, wedge) for text, wedge in others if np.cos(_middle_angle(wedge)) * side > 0]
+        group = [
+            (f"{name} {form.format(share[name])}", wedge)
+            for name, wedge in zip(share, wedges)
+            if name != main and np.cos(np.radians(wedge.theta1 + wedge.theta2) / 2) * side > 0
+        ]
         _name_wedges(ax, group, side)
     return wedges
-
-
-def _middle_angle(wedge: patches.Wedge) -> float:
-    """扇形の中央の向き (ラジアン)。"""
-    return np.radians(wedge.theta1 + wedge.theta2) / 2
 
 
 def _name_wedges(ax: Axes, group: list[tuple[str, patches.Wedge]], side: int) -> None:
@@ -381,8 +375,8 @@ def _name_wedges(ax: Axes, group: list[tuple[str, patches.Wedge]], side: int) ->
         # 間隔を 1/72 インチで決めるために、輪の半径の長さ (unit) を掛け、広げた後で元に戻す。
         pixels = np.diff(ax.transData.transform([(0, 0), (0, 1)])[:, 1])[0]
         unit = pixels * 72 / ax.get_figure(root=True).dpi
-        middles = np.array([1.1 * np.sin(_middle_angle(wedge)) for _, wedge in group])
-        heights = _spread(middles * unit, 16) / unit
+        middles = np.radians([wedge.theta1 + wedge.theta2 for _, wedge in group]) / 2
+        heights = _spread(1.1 * np.sin(middles) * unit, 16) / unit
 
         # 線は、輪から外へ短く出て、名前の高さで水平に折れる。
         for (_, wedge), name, leader, y in zip(group, names, leaders, heights):
