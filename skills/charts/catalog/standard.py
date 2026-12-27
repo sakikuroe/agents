@@ -243,8 +243,8 @@ ax.set_xlabel("週")
 
 write(LEFT, 2612, "文字と数式", fontsize=16, weight="bold")
 for x, text, options in (
-    (40, "suptitle", dict(fontsize=16, weight="bold")), (150, "title", dict(weight="bold")),
-    (230, "text", {}), (300, "label", dict(fontsize=11, color="gray-600"))):
+    (40, "suptitle", {"fontsize": 16, "weight": "bold"}), (150, "title", {"weight": "bold"}),
+    (230, "text", {}), (300, "label", {"fontsize": 11, "color": "gray-600"})):
     write(x, 2658, "名前", **options)
     code(x, 2700, text)
 for x, text, name in (
