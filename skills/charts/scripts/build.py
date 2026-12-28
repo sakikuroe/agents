@@ -42,8 +42,7 @@ def main() -> None:
     image = prepare_container(rebuild=args.rebuild)
     folder = work_folder(source)
     output = draw(source, image, folder, svg=args.svg, scale=args.scale)
-    written = copy_figures(output, source, folder / "build", svg=args.svg)
-    remove_stale(source, folder / "written.txt", written)
+    copy_figures(output, source, folder / "build", svg=args.svg)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -181,12 +180,11 @@ def draw(source: Path, image: str, folder: Path, *, svg: bool, scale: float) -> 
     return result.stdout
 
 
-def copy_figures(output: str, source: Path, build_dir: Path, *, svg: bool) -> list[str]:
-    """できた図を build_dir からプログラムと同じ場所に写して、その場所を表示し、写したファイルの名前を返す。
+def copy_figures(output: str, source: Path, build_dir: Path, *, svg: bool) -> None:
+    """できた図を build_dir からプログラムと同じ場所に写し、その場所を表示する。
 
     output は render.py の出力。「名前<タブ>寸法」の行が図 1 つを表し、ほかの行 (確認用の画像の場所) は、そのまま表示する。
     """
-    written = []
     for line in output.splitlines():
         if "\t" not in line:
             print(line)
@@ -195,23 +193,7 @@ def copy_figures(output: str, source: Path, build_dir: Path, *, svg: bool) -> li
         for kind in ("pdf", "svg") if svg else ("pdf",):
             name = f"{stem}.{kind}"
             copied = shutil.copyfile(build_dir / name, source.with_name(name))
-            written.append(name)
             print(f"{copied} ({size})" if kind == "pdf" else copied)
-    return written
-
-
-def remove_stale(source: Path, record: Path, written: list[str]) -> None:
-    """前回書き出したのに今回は出なかった図を消し、今回書き出した図の名前を record に記録する。
-
-    消すのは記録にある名前だけなので、書き手が自分で置いたファイルは、似た名前でも残る。
-    """
-    previous = record.read_text().splitlines() if record.exists() else []
-    for name in sorted(set(previous) - set(written)):
-        old = source.with_name(name)
-        if old.is_file():
-            old.unlink()
-            print(f"removed: {old}")
-    record.write_text("".join(f"{name}\n" for name in written))
 
 
 if __name__ == "__main__":

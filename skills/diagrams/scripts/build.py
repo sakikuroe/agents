@@ -55,12 +55,8 @@ def main() -> None:
     pdf = source.with_suffix(".pdf")
     shutil.copyfile(compile_pdf(source, image, out_dir), pdf)
     names = report(pdf, folder, image, scale=args.scale)
-    written = [pdf.name]
     if args.svg:
-        svgs = write_svgs(pdf, names, image, out_dir)
-        print(*svgs, sep="\n")
-        written += [svg.name for svg in svgs]
-    remove_stale(source, folder / "written.txt", written)
+        print(*write_svgs(pdf, names, image, out_dir), sep="\n")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -285,20 +281,6 @@ def write_svgs(pdf: Path, names: list[str], image: str, out_dir: Path) -> list[P
     if result.returncode:
         sys.exit(f"error: failed to write the SVG\n{result.stderr}")
     return [shutil.move(draft, pdf.with_name(draft.name)) for draft in drafts]
-
-
-def remove_stale(source: Path, record: Path, written: list[str]) -> None:
-    """前回書き出したのに今回は出なかった図を消し、今回書き出した図の名前を record に記録する。
-
-    消すのは記録にある名前だけなので、書き手が自分で置いたファイルは、似た名前でも残る。
-    """
-    previous = record.read_text().splitlines() if record.exists() else []
-    for name in sorted(set(previous) - set(written)):
-        old = source.with_name(name)
-        if old.is_file():
-            old.unlink()
-            print(f"removed: {old}")
-    record.write_text("".join(f"{name}\n" for name in written))
 
 
 if __name__ == "__main__":
