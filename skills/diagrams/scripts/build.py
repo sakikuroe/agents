@@ -47,8 +47,14 @@ def main() -> None:
     if source.suffix != ".tex":
         sys.exit(f"error: expected a .tex file: {args.source}")
 
-    folder = work_folder(source)
     image = prepare_container(rebuild=args.rebuild)
+    # 確認用の画像と途中のファイルは、図と同じ場所の .cache/ に、図ごとに分けて置く。
+    cache = source.parent / ".cache"
+    folder = cache / source.name
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (cache / ".gitignore").exists():
+        (cache / ".gitignore").write_text("*\n")  # .cache/ の全体を、git の対象から外す
+
     out_dir = folder / "build"
     pdf = source.with_suffix(".pdf")
     shutil.copyfile(compile_pdf(source, image, out_dir), pdf)
@@ -88,16 +94,6 @@ def parse_arguments() -> argparse.Namespace:
         help="rebuild the container from scratch instead of reusing the saved one",
     )
     return parser.parse_args()
-
-
-def work_folder(source: Path) -> Path:
-    """確認用の画像と途中のファイルの置き場所を、図と同じ場所の .cache/ の中に、図ごとに用意する。"""
-    cache = source.parent / ".cache"
-    folder = cache / source.name
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (cache / ".gitignore").exists():
-        (cache / ".gitignore").write_text("*\n")  # .cache/ の全体を、git の対象から外す
-    return folder
 
 
 def prepare_container(*, rebuild: bool) -> str:
@@ -198,21 +194,16 @@ def report(pdf: Path, folder: Path, image: str, *, scale: float) -> list[str]:
         names = [pdf.stem]
         if len(document) > 1:
             names = [f"{pdf.stem}-{number}" for number in range(1, len(document) + 1)]
-        font = heading_font(pdf, image, folder / "build")
+        # 一覧に添える名前の書体を、コンテナから取り出す。
+        font = folder / "build" / HEADING_FONT.name
+        command = container_command(pdf, image, font.parent, [])
+        subprocess.run([*command, "cp", str(HEADING_FONT), str(font)], check=True)
         print(*write_previews(document, names, folder, scale=scale, font=font), sep="\n")
 
         for number, page in enumerate(document, 1):
             for problem in find_layout_problems(page):
                 print(f"warning: page {number}: {problem}", file=sys.stderr)
     return names
-
-
-def heading_font(pdf: Path, image: str, out_dir: Path) -> Path:
-    """一覧に添える名前の書体を、コンテナから out_dir に取り出し、その場所を返す。"""
-    font = out_dir / HEADING_FONT.name
-    command = [*container_command(pdf, image, out_dir, []), "cp", str(HEADING_FONT), str(font)]
-    subprocess.run(command, check=True)
-    return font
 
 
 def write_svgs(pdf: Path, names: list[str], image: str, out_dir: Path) -> list[Path]:

@@ -93,11 +93,16 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
         if plate:
             order = sorted(ax.get_children(), key=Artist.get_zorder)
             hidden = plate.get_window_extent(renderer)
-            marks = [
-                mark
-                for mark in marks
-                if order.index(mark) > order.index(text) or _has_end_in(mark, hidden)
-            ]
+            candidates, marks = marks, []
+            for mark in candidates:
+                ends = []  # 矢印の始点、終点、矢尻の点
+                if isinstance(mark, FancyArrowPatch):
+                    shaft, *head = _outline(mark)
+                    ends = [shaft.vertices[0], shaft.vertices[-1]]
+                    ends += [point for line in head for point in line.vertices]
+                in_front = order.index(mark) > order.index(text)
+                if in_front or any(hidden.contains(*end) for end in ends):
+                    marks.append(mark)
         if any(_touches(mark, hidden if plate else area) for mark in marks):
             problems.append(
                 f'a line, a point, an arrow or the edge of a shape touches the text "{_name(text)}"'
@@ -260,17 +265,6 @@ def _touches(mark: Artist, area: Bbox) -> bool:
         points = mark.get_offset_transform().transform(mark.get_offsets())
         return any(area.contains(*point) for point in points)
     return False
-
-
-def _has_end_in(mark: Artist, area: Bbox) -> bool:
-    """矢印の始点、終点、矢尻のどれかが、範囲 area に入っているか。矢印でなければ、偽を返す。"""
-    if not isinstance(mark, FancyArrowPatch):
-        return False
-    shaft, *head = _outline(mark)
-    points = [shaft.vertices[0], shaft.vertices[-1]]
-    for line in head:
-        points += [*line.vertices]
-    return any(area.contains(*point) for point in points)
 
 
 def _outline(shape: Patch) -> list[Path]:

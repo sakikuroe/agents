@@ -207,21 +207,18 @@ def _raise_title(ax: Axes, _: Any) -> None:
     if not titles or ax._autotitlepos is False:
         return
 
-    # 上端のそろったグラフを、横に並んだグラフとみなす。1 つでも上に何かあれば、題名をそろえて上げる。
+    # 上端のそろったグラフを、横に並んだグラフとみなす。1 つでも、上に横書きの軸の名前か凡例があれば、
+    # 題名をそろえて上げる。
     row = [other for other in ax.get_figure().axes if abs(other.bbox.y1 - ax.bbox.y1) < 1]
-    if any(_has_head(other) for other in row):
+    names = [other.yaxis.label for other in row]
+    legends = [(other.get_legend(), other.bbox.y1) for other in row]
+    has_name = any(name.get_text() and not name.get_rotation() for name in names)
+    has_legend = any(legend and legend.get_window_extent().y0 > top for legend, top in legends)
+    if has_name or has_legend:
         raised = 20 * ax.get_figure(root=True).dpi / 72 / ax.bbox.height
         for title in titles:
             x, y = title.get_position()
             title.set_position((x, y + raised))
-
-
-def _has_head(ax: Axes) -> bool:
-    """グラフの上に、横書きの軸の名前か、凡例があるか。"""
-    name, legend = ax.yaxis.label, ax.get_legend()
-    if name.get_text() and not name.get_rotation():
-        return True
-    return legend is not None and legend.get_window_extent().y0 > ax.bbox.y1
 
 
 def _round_end(original: Callable[..., Any]) -> Callable[..., Any]:

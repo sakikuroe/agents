@@ -38,7 +38,13 @@ def main() -> None:
         sys.exit(f"error: expected a .py file: {args.source}")
 
     image = prepare_container(rebuild=args.rebuild)
-    folder = work_folder(source)
+    # 確認用の画像と途中のファイルは、プログラムと同じ場所の .cache/ に、プログラムごとに分けて置く。
+    cache = source.parent / ".cache"
+    folder = cache / source.name
+    folder.mkdir(parents=True, exist_ok=True)
+    if not (cache / ".gitignore").exists():
+        (cache / ".gitignore").write_text("*\n")  # .cache/ の全体を、git の対象から外す
+
     output = draw(source, image, folder, svg=args.svg, scale=args.scale)
     copy_figures(output, source, folder / "build", svg=args.svg)
 
@@ -74,16 +80,6 @@ def parse_arguments() -> argparse.Namespace:
         help="rebuild the container from scratch instead of reusing the saved one",
     )
     return parser.parse_args()
-
-
-def work_folder(source: Path) -> Path:
-    """確認用の画像と途中のファイルの置き場所を、プログラムと同じ場所の .cache/ の中に、プログラムごとに用意する。"""
-    cache = source.parent / ".cache"
-    folder = cache / source.name
-    folder.mkdir(parents=True, exist_ok=True)
-    if not (cache / ".gitignore").exists():
-        (cache / ".gitignore").write_text("*\n")  # .cache/ の全体を、git の対象から外す
-    return folder
 
 
 def prepare_container(*, rebuild: bool) -> str:

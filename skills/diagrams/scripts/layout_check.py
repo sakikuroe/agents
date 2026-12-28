@@ -20,7 +20,7 @@
 
 import math
 from collections.abc import Iterator
-from itertools import combinations, pairwise
+from itertools import combinations, pairwise, product
 from typing import NamedTuple
 
 import pypdfium2 as pdfium
@@ -77,7 +77,14 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
     """1 ページ分の配置の乱れを、英語の説明文のリストで返す。同じ文は 1 度だけ載せる。"""
     labels, formulas = _read_texts(page)
     shapes = _read_shapes(page)
-    boxes = _find_boxes(shapes.surfaces, labels + formulas)
+    # 文字が入っていて、中に別の面を含まない面を、箱とみなす。
+    boxes = []
+    for surface in shapes.surfaces:
+        names = [text for text, area in labels + formulas if surface.contains(area)]
+        nested = any(other != surface and surface.contains(other) for other in shapes.surfaces)
+        if names and not nested:
+            boxes.append(Box(names[0], surface))
+
     problems = [
         *_check_texts(labels, formulas, shapes),
         *_check_boxes(boxes, shapes),
@@ -99,9 +106,19 @@ def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> 
         if a.area.intersects(b.area):
             problems.append(f'the texts "{a.text}" and "{b.text}" overlap')
 
-    # 1 までのはみ出しは、縁をまたいでいるとはみなさず、縁に近すぎるほうに数える。
     for text, area in labels:
-        paddings = _paddings(shapes.surfaces, area)
+        # 文字のすぐ後ろに見えている面ごとに、縁から文字までの最も狭い空きを求める。はみ出していれば負になる。
+        # 手前の面から順に見る。文字を丸ごと囲む面があれば、それより奥の面は隠れているので、そこで止める。
+        paddings = []
+        for surface in reversed(shapes.surfaces):
+            if surface.intersects(area):
+                left, right = area.x0 - surface.x0, surface.x1 - area.x1
+                above, below = area.y0 - surface.y0, surface.y1 - area.y1
+                paddings.append(min(left, right, above, below))
+                if surface.contains(area):
+                    break
+
+        # 1 までのはみ出しは、縁をまたいでいるとはみなさず、縁に近すぎるほうに数える。
         if any(padding < -1 for padding in paddings):
             problems.append(f'the text "{text}" crosses the edge of a box or an area')
         elif any(padding < MIN_PADDING for padding in paddings):
@@ -154,8 +171,11 @@ def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
             place = f' near the box "{near.name}"' if near else ""
             problems.append(f"an arrow is too short{place}")
 
-    if any(_intersect(a, b) for a, b in combinations(arrows, 2)):
-        problems.append("two arrows cross each other (another arrangement may avoid it)")
+    # 同じ所から枝分かれする矢印や、途中で合流する矢印は、交差とみなさない。
+    for a, b in combinations(arrows, 2):
+        for (a1, a2), (b1, b2) in product(pairwise(a), pairwise(b)):
+            if _separates(a1, a2, b1, b2) and _separates(b1, b2, a1, a2):
+                problems.append("two arrows cross each other (another arrangement may avoid it)")
 
     for left, tip, right in heads:
         base = (left + right) / 2
@@ -245,8 +265,13 @@ def _read_shapes(page: pdfium.PdfPage) -> Shapes:
                 shapes.white.append(rect)
         elif drawing.kind == "s" and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
             shapes.lines.extend(_polylines(drawing.items))
-            if bend := _last_bend(drawing.items):
-                shapes.bends.append(bend)
+            # 線分で終わる折れた線は、最後の角と終点を記録する。角は、30 度より大きく曲がるところか、丸めた角。
+            if len(drawing.items) >= 2 and drawing.items[-1][0] == "l":
+                (kind, *_, before, corner), (_, start, end) = drawing.items[-2:]
+                a, b = corner - before, end - start
+                is_corner = kind == "c" or a.x * b.x + a.y * b.y < 0.87 * abs(a) * abs(b)
+                if abs(corner - start) <= 0.01 and is_corner:
+                    shapes.bends.append((corner, end))
     return shapes
 
 
@@ -274,43 +299,6 @@ def _polylines(items: list[tuple]) -> list[Line]:
     return result
 
 
-def _find_boxes(surfaces: list[Rect], texts: list[Label]) -> list[Box]:
-    """文字が入っていて、中に別の面を含まない面を、箱とみなして返す。順は surfaces と同じ。"""
-    boxes = []
-    for surface in surfaces:
-        names = [text for text, area in texts if surface.contains(area)]
-        nested = any(other != surface and surface.contains(other) for other in surfaces)
-        if names and not nested:
-            boxes.append(Box(names[0], surface))
-    return boxes
-
-
-def _paddings(surfaces: list[Rect], area: Rect) -> list[float]:
-    """文字の範囲 area のすぐ後ろに見えている面ごとに、縁から文字までの最も狭い空き。はみ出していれば負になる。"""
-    # 手前の面から順に見る。文字を丸ごと囲む面があれば、それより奥の面は隠れているので、そこで止める。
-    paddings = []
-    for surface in reversed(surfaces):
-        if surface.intersects(area):
-            left, right = area.x0 - surface.x0, surface.x1 - area.x1
-            above, below = area.y0 - surface.y0, surface.y1 - area.y1
-            paddings.append(min(left, right, above, below))
-            if surface.contains(area):
-                break
-    return paddings
-
-
-def _last_bend(items: list[tuple]) -> tuple[Point, Point] | None:
-    """折れた線の、最後の角と終点。角は、30 度より大きく曲がるところか、丸めた角。曲線で終わる線では None。"""
-    if len(items) < 2 or items[-1][0] != "l":
-        return None
-    (kind, *_, before, corner), (_, start, end) = items[-2:]
-    if abs(corner - start) > 0.01:
-        return None
-    a, b = corner - before, end - start
-    is_sharp = a.x * b.x + a.y * b.y < 0.87 * abs(a) * abs(b)
-    return (corner, end) if kind == "c" or is_sharp else None
-
-
 def _walk(line: Line) -> Iterator[Point]:
     """線の上に、1 以下の間隔で取った点。"""
     for start, end in pairwise(line):
@@ -322,15 +310,6 @@ def _walk(line: Line) -> Iterator[Point]:
 def _crosses(line: Line, area: Rect) -> bool:
     """線の一部が、範囲 area の中を通るか。"""
     return any(area.contains(point) for point in _walk(line))
-
-
-def _intersect(line_a: Line, line_b: Line) -> bool:
-    """2 本の線が交差しているか。同じ所から枝分かれする線や、途中で合流する線は、交差とみなさない。"""
-    for a1, a2 in pairwise(line_a):
-        for b1, b2 in pairwise(line_b):
-            if _separates(a1, a2, b1, b2) and _separates(b1, b2, a1, a2):
-                return True
-    return False
 
 
 def _separates(start: Point, end: Point, p: Point, q: Point) -> bool:

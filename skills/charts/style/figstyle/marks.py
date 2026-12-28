@@ -8,7 +8,6 @@
     bars._written     棒に値を書いたかどうか
 """
 
-import functools
 import re
 from collections.abc import Callable, Iterable
 from typing import Any
@@ -65,40 +64,40 @@ def _is_stacked(options: dict[str, Any]) -> bool:
     return start is not None and bool(np.any(start))
 
 
-def _write_values(original: Callable[..., list[Annotation]]) -> Callable[..., list[Annotation]]:
+def _write_values(
+    ax: Axes,
+    bars: BarContainer,
+    labels: Any = None,
+    *,
+    original: Callable[..., list[Annotation]] = Axes.bar_label,
+    **options: Any,
+) -> list[Annotation]:
     """棒に値を書く。棒の中に書く文字は、棒の色に合わせて白か黒にする。
 
-    どの棒にも値を書いたら、同じことを 2 度示さないように、値の軸の数字と目盛り線を消す。original は bar_label で、
-    それを差し替える命令を返す。
+    どの棒にも値を書いたら、同じことを 2 度示さないように、値の軸の数字と目盛り線を消す。
     """
+    inside = options.get("label_type") == "center"
+    options = {"fontsize": 11, "padding": 0 if inside else 3, **options}
+    # 棒の外に書くときは、目盛り線が文字を横切らないように、白い下地を敷く。
+    if not inside:
+        options.setdefault("bbox", {"facecolor": "white", "pad": 0})
+    texts = original(ax, bars, labels, **options)
 
-    @functools.wraps(original)
-    def draw(ax: Axes, bars: BarContainer, labels: Any = None, **options: Any) -> list[Annotation]:
-        """見た目の既定値を足して元の命令を呼び、文字の色と、値の軸を直す。"""
-        inside = options.get("label_type") == "center"
-        options = {"fontsize": 11, "padding": 0 if inside else 3, **options}
-        # 棒の外に書くときは、目盛り線が文字を横切らないように、白い下地を敷く。
-        if not inside:
-            options.setdefault("bbox", {"facecolor": "white", "pad": 0})
-        texts = original(ax, bars, labels, **options)
+    if inside and "color" not in options:
+        for text, bar in zip(texts, bars):
+            text.set_color(text_on_fill(bar.get_facecolor()))
 
-        if inside and "color" not in options:
-            for text, bar in zip(texts, bars):
-                text.set_color(text_on_fill(bar.get_facecolor()))
-
-        # 書き手が labels で渡した文字は、値とは限らないので、そのまま書き、値の軸も残す。
-        if labels is None:
-            for text in texts:
-                # 負の数の先頭のハイフンを、マイナスの記号に替える。
-                text.set_text(re.sub(r"^-(?=\d)", "\N{MINUS SIGN}", text.get_text()))
-            bars._written = True
-            if all(getattr(group, "_written", False) for group in ax.containers):
-                value = "y" if bars.orientation == "vertical" else "x"
-                ax.grid(False)
-                ax.tick_params(axis=value, labelleft=False, labelbottom=False)
-        return texts
-
-    return draw
+    # 書き手が labels で渡した文字は、値とは限らないので、そのまま書き、値の軸も残す。
+    if labels is None:
+        for text in texts:
+            # 負の数の先頭のハイフンを、マイナスの記号に替える。
+            text.set_text(re.sub(r"^-(?=\d)", "\N{MINUS SIGN}", text.get_text()))
+        bars._written = True
+        if all(getattr(group, "_written", False) for group in ax.containers):
+            value = "y" if bars.orientation == "vertical" else "x"
+            ax.grid(False)
+            ax.tick_params(axis=value, labelleft=False, labelbottom=False)
+    return texts
 
 
 # ======== 線と点 ========
@@ -199,7 +198,7 @@ customize(
 )
 customize(Axes, "barh", place=3, height=0.5)
 customize(Axes, "grouped_bar", group_spacing=0.8, bar_spacing=0.06)
-Axes.bar_label = _write_values(Axes.bar_label)
+Axes.bar_label = _write_values
 # ヒストグラムの棒は、白い線で区切る。輪郭だけを描く step では、白い線は見えないので、色は変えず、折れ線と同じ
 # 太さにする。hist は中で bar を呼び、_stand_bars が目盛りの線を消すので、横軸の線を引き直す。
 customize(
