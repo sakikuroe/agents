@@ -91,7 +91,7 @@ for start_col, col_span, caption, cmap in (
     ),
 ):
     ax = axes(SWATCH_LEFT + SWATCH_STEP * start_col, 172, SWATCH_STEP * col_span - 6, 28)
-    ax.imshow([np.linspace(0, 1, 256 if caption else len(GRAYS))], aspect="auto", cmap=cmap)
+    ax.imshow([np.linspace(-1, 1, 256 if caption else len(GRAYS))], aspect="auto", cmap=cmap)
     ax.axis("off")
     code(SWATCH_LEFT + SWATCH_STEP * start_col, 216, caption)
 code(MARGIN_LEFT, 190, "gray")

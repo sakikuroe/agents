@@ -18,6 +18,7 @@ from matplotlib import category, rcParams
 from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
 from matplotlib.colorbar import Colorbar
+from matplotlib.colors import Normalize
 from matplotlib.container import BarContainer
 from matplotlib.figure import FigureBase
 from matplotlib.lines import Line2D
@@ -160,6 +161,27 @@ def _fill_frame(ax: Axes, _: Any) -> None:
     ax.grid(False)
 
 
+class _ZeroCentered(Normalize):
+    """0 が配色の中央となるように、色を割り当てる値の範囲をデータから決める変換。"""
+
+    def autoscale_None(self, A: Any) -> None:
+        """データ `A` の絶対値の最大を範囲の両端とする。片端でも指定済みの場合は標準の処理に従う。"""
+        is_unset = self.vmin is None and self.vmax is None
+        super().autoscale_None(A)
+        if is_unset and self.scaled():
+            # 値がすべて 0 の場合は、範囲の幅が 0 になると端の色で塗られるため、両端を ±1 とする。
+            bound = max(abs(self.vmin), abs(self.vmax)) or 1
+            self.vmin, self.vmax = -bound, bound
+
+
+def _center_diverging(options: dict[str, Any]) -> _ZeroCentered | None:
+    """発散配色 `diverging` で範囲が未指定の場合に、0 を中央の色とする変換を返す。"""
+    cmap = options.get("cmap")
+    is_diverging = getattr(cmap, "name", cmap) in ("diverging", "diverging_r")
+    has_range = options.get("vmin") is not None or options.get("vmax") is not None
+    return _ZeroCentered() if is_diverging and not has_range else None
+
+
 # ======== 凡例とカラーバー ========
 def _beside(options: dict[str, Any]) -> Axes | None:
     """カラーバー配置用の `Axes` を返す。対象が単一の `Axes` で配置指定がない場合のみ生成する。
@@ -238,6 +260,20 @@ customize(
 customize(Axes, "boxplot", widths=0.4, after=lambda ax, _: ax.tick_params(axis="x", length=0))
 for _method_name in ("imshow", "pcolormesh", "contourf"):
     customize(Axes, _method_name, after=_fill_frame)
+# 値を色で表すメソッドでは、発散配色の中央の色を 0 に合わせる。
+for _method_name in (
+    "contour",
+    "contourf",
+    "hexbin",
+    "imshow",
+    "pcolor",
+    "pcolormesh",
+    "scatter",
+    "tricontour",
+    "tricontourf",
+    "tripcolor",
+):
+    customize(Axes, _method_name, norm=_center_diverging)
 
 # 目標や節目を示す補助線は灰色の破線とし、`name_lines` がラベル位置を判別できるよう `_end` を付与する。
 for _method_name, _label_side in {"axhline": "right", "axvline": "top"}.items():
