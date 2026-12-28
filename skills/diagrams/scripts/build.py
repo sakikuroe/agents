@@ -70,7 +70,7 @@ def main() -> None:
     shutil.copyfile(compile_pdf(source_path, image_id, build_dir), pdf_path)
     page_names = report(pdf_path, work_dir, image_id, scale=args.scale)
     if args.svg:
-        print(*write_svgs(pdf_path, page_names, image_id, build_dir), sep="\n")
+        print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -136,14 +136,12 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(
-    source_path: Path, image_id: str, out_dir: Path, env_vars: list[str]
-) -> list[str]:
+def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> list[str]:
     """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
 
-    作業ディレクトリーは `source_path` の親ディレクトリーに設定し、その親ディレクトリーとスキル
-    ディレクトリーのみを読み取り専用でマウントする。書き込みは `out_dir` のみに制限し、外部への
-    ネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
+    作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
+    ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
+    外部へのネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
     実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
     """
     # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
@@ -159,10 +157,9 @@ def container_command(
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
     command.append("--security-opt=label=disable")
     command += [f"--env={env_var}" for env_var in env_vars]
-    command.append(f"--volume={out_dir}:{out_dir}")
-    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため集合でまとめる。
-    for mount_dir in {source_path.parent, SKILL_DIR}:
-        command.append(f"--volume={mount_dir}:{mount_dir}:ro")
+    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
+    for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
+        command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
     command.append(image_id)
     return command
 
@@ -181,7 +178,7 @@ def compile_pdf(source_path: Path, image_id: str, out_dir: Path) -> Path:
 
     # style/ を TEXINPUTS に通し、長いエラー・警告行の折り返しを防ぐため max_print_line=1000 を指定する。
     env_vars = [f"TEXINPUTS={SKILL_DIR / 'style'}:", "max_print_line=1000"]
-    command = container_command(source_path, image_id, out_dir, env_vars)
+    command = container_command(source_path, image_id, env_vars)
     command += ["latexmk", "-lualatex", "-silent", "-interaction=nonstopmode", "-halt-on-error"]
     command += ["-file-line-error", f"-outdir={out_dir}", source_path.name]
     # 終了コードに応じてコンテナ起動失敗と LaTeX エラーを切り分けるため check=False とする。
@@ -242,7 +239,7 @@ def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> li
         font_path = work_dir / "build" / HEADING_FONT.name
         subprocess.run(
             [
-                *container_command(pdf_path, image_id, font_path.parent, []),
+                *container_command(pdf_path, image_id, []),
                 "cp",
                 str(HEADING_FONT),
                 str(font_path),
@@ -260,7 +257,7 @@ def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> li
     return page_names
 
 
-def write_svgs(pdf_path: Path, page_names: list[str], image_id: str, out_dir: Path) -> list[Path]:
+def write_svgs(pdf_path: Path, page_names: list[str], image_id: str) -> list[Path]:
     """`pdf_path` の各ページを `<name>.svg` として `pdf_path` と同じディレクトリーへ書き出し、パスのリストを返す。
 
     変換にはコンテナ内の `pdftocairo` を使用する。変換に失敗した場合はエラーを表示して終了する。
@@ -274,10 +271,9 @@ def write_svgs(pdf_path: Path, page_names: list[str], image_id: str, out_dir: Pa
             page=$((page + 1))
         done
     """
-    # ソースのディレクトリーはコンテナから読み取り専用のため、いったん out_dir へ出力してから移動する。
-    staged_paths = [out_dir / f"{name}.svg" for name in page_names]
+    svg_paths = [pdf_path.with_name(f"{name}.svg") for name in page_names]
     command = [
-        *container_command(pdf_path, image_id, out_dir, []),
+        *container_command(pdf_path, image_id, []),
         "sh",
         "-c",
         convert_script,
@@ -286,14 +282,11 @@ def write_svgs(pdf_path: Path, page_names: list[str], image_id: str, out_dir: Pa
     ]
     # 失敗時に自前のエラー文言で終了させるため check=False とする。
     result = subprocess.run(
-        [*command, *map(str, staged_paths)], capture_output=True, text=True, check=False
+        [*command, *map(str, svg_paths)], capture_output=True, text=True, check=False
     )
     if result.returncode:
         sys.exit(f"error: failed to write the SVG\n{result.stderr}")
-    return [
-        shutil.move(staged_path, pdf_path.with_name(staged_path.name))
-        for staged_path in staged_paths
-    ]
+    return svg_paths
 
 
 if __name__ == "__main__":

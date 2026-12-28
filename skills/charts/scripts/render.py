@@ -1,8 +1,8 @@
 """コンテナ内でグラフプログラムを実行し、PDF と確認用 PNG 画像を書き出すスクリプト。
 
-build.py からコンテナ内で呼び出される。標準出力には生成した図ごとに `"名前\\t寸法"` の行を出力し、
-続けて確認用 PNG 画像の場所を知らせる行を出力する。グラフプログラム自身の標準出力、配置チェックの警告、
-およびエラーメッセージはすべて標準エラー出力へ送る。
+build.py からコンテナ内で呼び出される。標準出力には、書き出した PDF と SVG、および確認用 PNG 画像の
+場所を出力する。グラフプログラム自身の標準出力、配置チェックの警告、およびエラーメッセージはすべて
+標準エラー出力へ送る。
 """
 
 import argparse
@@ -80,24 +80,25 @@ def main() -> None:
             for figure_number, figure in enumerate(figures, 1)
         ]
 
-    # まとめた PDF を 1 図 1 ファイルへ分割して寸法と警告を出力し、最後に確認用 PNG を生成する。
+    # まとめた PDF を 1 図 1 ファイルに分割してプログラムと同じディレクトリーへ書き出し、場所・寸法・警告を
+    # 出力する。最後に確認用 PNG を生成する。
     with pdfium.PdfDocument(combined_pdf) as document:
         for page_index, (stem, warnings) in enumerate(
             zip(figure_stems, figure_problems, strict=True)
         ):
             # 図のラベルに "." が含まれる場合でも拡張子が欠けないよう with_suffix は使わない。
-            pdf_path = build_dir / f"{stem}.pdf"
+            pdf_path = args.source.with_name(f"{stem}.pdf")
             with pdfium.PdfDocument.new() as single_pdf:
                 single_pdf.import_pages(document, [page_index])
                 single_pdf.save(pdf_path)
-            if args.svg:
-                subprocess.run(
-                    ["pdftocairo", "-svg", pdf_path, build_dir / f"{stem}.svg"], check=True
-                )
 
             # PDF の寸法はポイント単位 (1/72 インチ) のため、25.4 / 72 を掛けてミリメートルへ換算する。
             width_mm, height_mm = (side / 72 * 25.4 for side in document[page_index].get_size())
-            print(f"{stem}\t{width_mm:.0f} x {height_mm:.0f} mm")
+            print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
+            if args.svg:
+                svg_path = args.source.with_name(f"{stem}.svg")
+                subprocess.run(["pdftocairo", "-svg", pdf_path, svg_path], check=True)
+                print(svg_path)
             for warning in warnings:
                 print(f"warning: {stem}: {warning}", file=sys.stderr)
         print(

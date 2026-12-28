@@ -53,9 +53,7 @@ def main() -> None:
     if not (cache_dir / ".gitignore").exists():
         (cache_dir / ".gitignore").write_text("*\n")
 
-    # コンテナ内で描画を実行し、生成された図をソースと同じディレクトリーへ複製する。
-    render_output = draw(source_path, image_id, work_dir, svg=args.svg, scale=args.scale)
-    copy_figures(render_output, source_path, work_dir / "build", svg=args.svg)
+    draw(source_path, image_id, work_dir, svg=args.svg, scale=args.scale)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -121,14 +119,12 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(
-    source_path: Path, image_id: str, out_dir: Path, env_vars: list[str]
-) -> list[str]:
+def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> list[str]:
     """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
 
-    作業ディレクトリーは `source_path` の親ディレクトリーに設定し、その親ディレクトリーとスキル
-    ディレクトリーのみを読み取り専用でマウントする。書き込みは `out_dir` のみに制限し、外部への
-    ネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
+    作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
+    ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
+    外部へのネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
     実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
     """
     # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
@@ -144,55 +140,33 @@ def container_command(
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
     command.append("--security-opt=label=disable")
     command += [f"--env={env_var}" for env_var in env_vars]
-    command.append(f"--volume={out_dir}:{out_dir}")
-    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため集合でまとめる。
-    for mount_dir in {source_path.parent, SKILL_DIR}:
-        command.append(f"--volume={mount_dir}:{mount_dir}:ro")
+    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
+    for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
+        command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
     command.append(image_id)
     return command
 
 
-def draw(source_path: Path, image_id: str, work_dir: Path, *, svg: bool, scale: float) -> str:
-    """コンテナ内で render.py を実行してグラフを描画し、その標準出力をそのまま返す。
+def draw(source_path: Path, image_id: str, work_dir: Path, *, svg: bool, scale: float) -> None:
+    """コンテナ内で render.py を実行し、グラフを `source_path` と同じディレクトリーへ書き出す。
 
-    `source_path` のプログラムが標準エラー出力へ出力した内容と配置チェックの警告は、端末へそのまま
-    表示する。`svg` が True の場合は SVG も生成し、`scale` は確認用 PNG の倍率 (1 で 1bp = 1px) を
+    確認用 PNG と中間ファイルは `work_dir` に書き出す。render.py の標準出力と標準エラー出力は、端末へ
+    そのまま表示する。`svg` が True の場合は SVG も生成し、`scale` は確認用 PNG の倍率 (1 で 1bp = 1px) を
     指定する。コンテナ起動または描画が失敗した場合は終了する。
     """
-    # 読み取り専用でマウントしたスキルディレクトリーへ Python が __pycache__ を生成しようとしないよう
+    # 補助モジュールを読み込んだ際に、ソースのディレクトリーへ __pycache__ が生成されないよう
     # バイトコードの書き出しを無効化し、figstyle の探索パスを PYTHONPATH に設定する。
     env_vars = [f"PYTHONPATH={SKILL_DIR / 'style'}", "PYTHONDONTWRITEBYTECODE=1"]
-    command = container_command(source_path, image_id, work_dir, env_vars)
+    command = container_command(source_path, image_id, env_vars)
     command += ["/opt/python/bin/python", str(SKILL_DIR / "scripts" / "render.py")]
     command += [str(source_path), str(work_dir), f"--scale={scale}"]
     if svg:
         command.append("--svg")
 
     # 失敗の原因は podman か render.py が標準エラー出力へ表示済みのため、例外にせず同じ終了コードで終了する。
-    result = subprocess.run(
-        command, stdout=subprocess.PIPE, text=True, errors="replace", check=False
-    )
+    result = subprocess.run(command, check=False)
     if result.returncode:
         sys.exit(result.returncode)
-    return result.stdout
-
-
-def copy_figures(render_output: str, source_path: Path, build_dir: Path, *, svg: bool) -> None:
-    """render.py が生成した図を `build_dir` から `source_path` と同じディレクトリーへ複製し、結果を表示する。
-
-    `render_output` の各行のうち、タブを含む `"名前\\t寸法"` 形式の行を図 1 点の情報として
-    処理し、対応する PDF (および `svg` が True の場合は SVG) を複製して出力先を標準出力へ表示する。
-    タブを含まない行 (確認用 PNG の場所を知らせる行など) はそのまま標準出力へ表示する。
-    """
-    for line in render_output.splitlines():
-        if "\t" not in line:
-            print(line)
-            continue
-        stem, dimensions = line.split("\t")
-        for extension in ("pdf", "svg") if svg else ("pdf",):
-            filename = f"{stem}.{extension}"
-            copied_path = shutil.copyfile(build_dir / filename, source_path.with_name(filename))
-            print(f"{copied_path} ({dimensions})" if extension == "pdf" else copied_path)
 
 
 if __name__ == "__main__":
