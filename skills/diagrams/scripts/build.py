@@ -64,10 +64,8 @@ def main() -> None:
     if not (cache_dir / ".gitignore").exists():
         (cache_dir / ".gitignore").write_text("*\n")
 
-    # PDF を組版してソースと同じディレクトリーへ複製し、確認用画像・配置警告・SVG を出力する。
-    build_dir = work_dir / "build"
-    pdf_path = source_path.with_suffix(".pdf")
-    shutil.copyfile(compile_pdf(source_path, image_id, build_dir), pdf_path)
+    # PDF を組版し、確認用画像・配置警告・SVG を出力する。
+    pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
     page_names = report(pdf_path, work_dir, image_id, scale=args.scale)
     if args.svg:
         print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
@@ -136,12 +134,12 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> list[str]:
+def container_command(source_path: Path, image_id: str) -> list[str]:
     """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
 
     作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
     ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
-    外部へのネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
+    外部へのネットワーク通信も無効化する。
     実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
     """
     # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
@@ -156,7 +154,8 @@ def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> 
     # SELinux が有効な環境 (Fedora など) で、ホスト側のファイルラベルを書き換える `:z` を使わずに
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
     command.append("--security-opt=label=disable")
-    command += [f"--env={env_var}" for env_var in env_vars]
+    # style/ を TEXINPUTS に通し、長いエラー・警告行の折り返しを防ぐため max_print_line=1000 を指定する。
+    command += [f"--env=TEXINPUTS={SKILL_DIR / 'style'}:", "--env=max_print_line=1000"]
     # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
     for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
         command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
@@ -164,23 +163,21 @@ def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> 
     return command
 
 
-def compile_pdf(source_path: Path, image_id: str, out_dir: Path) -> Path:
-    """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、生成された PDF のパスを返す。
+def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
+    """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、同じディレクトリーに置いた PDF のパスを返す。
 
-    中間ファイルはすべて `out_dir` を初期化した上でそこへ書き出す。フォントにない文字がある場合は
+    中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。フォントにない文字がある場合は
     警告を標準エラー出力へ表示して処理を継続する。コンテナ起動や組版に失敗した場合はエラー内容を
     表示して終了する。
     """
     # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
     # 初回実行時は存在しないため、削除時の不在エラーは無視する。
-    shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir()
+    shutil.rmtree(build_dir, ignore_errors=True)
+    build_dir.mkdir()
 
-    # style/ を TEXINPUTS に通し、長いエラー・警告行の折り返しを防ぐため max_print_line=1000 を指定する。
-    env_vars = [f"TEXINPUTS={SKILL_DIR / 'style'}:", "max_print_line=1000"]
-    command = container_command(source_path, image_id, env_vars)
+    command = container_command(source_path, image_id)
     command += ["latexmk", "-lualatex", "-silent", "-interaction=nonstopmode", "-halt-on-error"]
-    command += ["-file-line-error", f"-outdir={out_dir}", source_path.name]
+    command += ["-file-line-error", f"-outdir={build_dir}", source_path.name]
     # 終了コードに応じてコンテナ起動失敗と LaTeX エラーを切り分けるため check=False とする。
     result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
     # 125〜127 は podman の仕様上、LaTeX ではなくコンテナ自体の起動失敗を示す終了コード。
@@ -188,7 +185,7 @@ def compile_pdf(source_path: Path, image_id: str, out_dir: Path) -> Path:
         sys.exit(f"error: failed to run the container\n{result.stderr}")
 
     # LaTeX 起動前に失敗した場合は .log が生成されないため、latexmk の標準出力・標準エラー出力を使う。
-    log_path = out_dir / f"{source_path.stem}.log"
+    log_path = build_dir / f"{source_path.stem}.log"
     log_text = (
         log_path.read_text(errors="replace") if log_path.exists() else result.stdout + result.stderr
     )
@@ -196,7 +193,10 @@ def compile_pdf(source_path: Path, image_id: str, out_dir: Path) -> Path:
         sys.exit(f"error: {find_error(log_text)}\n(full log: {log_path})")
     for line in sorted(set(re.findall(r"Missing character: .*", log_text))):
         print(f"warning: {line}", file=sys.stderr)
-    return out_dir / f"{source_path.stem}.pdf"
+
+    pdf_path = source_path.with_suffix(".pdf")
+    shutil.copyfile(build_dir / pdf_path.name, pdf_path)
+    return pdf_path
 
 
 def find_error(log_text: str) -> str:
@@ -239,7 +239,7 @@ def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> li
         font_path = work_dir / "build" / HEADING_FONT.name
         subprocess.run(
             [
-                *container_command(pdf_path, image_id, []),
+                *container_command(pdf_path, image_id),
                 "cp",
                 str(HEADING_FONT),
                 str(font_path),
@@ -273,7 +273,7 @@ def write_svgs(pdf_path: Path, page_names: list[str], image_id: str) -> list[Pat
     """
     svg_paths = [pdf_path.with_name(f"{name}.svg") for name in page_names]
     command = [
-        *container_command(pdf_path, image_id, []),
+        *container_command(pdf_path, image_id),
         "sh",
         "-c",
         convert_script,

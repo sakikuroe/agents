@@ -44,16 +44,8 @@ def main() -> None:
     if source_path.suffix != ".py":
         sys.exit(f"error: expected a .py file: {args.source}")
 
-    # コンテナを用意し、ソース別の作業ディレクトリーを .cache/ 配下に作成する。
     image_id = prepare_container(rebuild=args.rebuild)
-    cache_dir = source_path.parent / ".cache"
-    work_dir = cache_dir / source_path.name
-    work_dir.mkdir(parents=True, exist_ok=True)
-    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
-    if not (cache_dir / ".gitignore").exists():
-        (cache_dir / ".gitignore").write_text("*\n")
-
-    draw(source_path, image_id, work_dir, svg=args.svg, scale=args.scale)
+    draw(source_path, image_id, svg=args.svg, scale=args.scale)
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -119,12 +111,12 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> list[str]:
+def container_command(source_path: Path, image_id: str) -> list[str]:
     """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
 
     作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
     ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
-    外部へのネットワーク通信も無効化する。`env_vars` には `"NAME=VALUE"` 形式の環境変数指定を渡す。
+    外部へのネットワーク通信も無効化する。
     実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
     """
     # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
@@ -139,7 +131,9 @@ def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> 
     # SELinux が有効な環境 (Fedora など) で、ホスト側のファイルラベルを書き換える `:z` を使わずに
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
     command.append("--security-opt=label=disable")
-    command += [f"--env={env_var}" for env_var in env_vars]
+    # 補助モジュールを読み込んだ際に、ソースのディレクトリーへ __pycache__ が生成されないよう
+    # バイトコードの書き出しを無効化し、figstyle の探索パスを PYTHONPATH に設定する。
+    command += [f"--env=PYTHONPATH={SKILL_DIR / 'style'}", "--env=PYTHONDONTWRITEBYTECODE=1"]
     # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
     for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
         command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
@@ -147,19 +141,16 @@ def container_command(source_path: Path, image_id: str, env_vars: list[str]) -> 
     return command
 
 
-def draw(source_path: Path, image_id: str, work_dir: Path, *, svg: bool, scale: float) -> None:
+def draw(source_path: Path, image_id: str, *, svg: bool, scale: float) -> None:
     """コンテナ内で render.py を実行し、グラフを `source_path` と同じディレクトリーへ書き出す。
 
-    確認用 PNG と中間ファイルは `work_dir` に書き出す。render.py の標準出力と標準エラー出力は、端末へ
-    そのまま表示する。`svg` が True の場合は SVG も生成し、`scale` は確認用 PNG の倍率 (1 で 1bp = 1px) を
-    指定する。コンテナ起動または描画が失敗した場合は終了する。
+    render.py の標準出力と標準エラー出力は、端末へそのまま表示する。`svg` が True の場合は SVG も生成し、
+    `scale` は確認用 PNG の倍率 (1 で 1bp = 1px) を指定する。コンテナ起動または描画が失敗した場合は
+    終了する。
     """
-    # 補助モジュールを読み込んだ際に、ソースのディレクトリーへ __pycache__ が生成されないよう
-    # バイトコードの書き出しを無効化し、figstyle の探索パスを PYTHONPATH に設定する。
-    env_vars = [f"PYTHONPATH={SKILL_DIR / 'style'}", "PYTHONDONTWRITEBYTECODE=1"]
-    command = container_command(source_path, image_id, env_vars)
+    command = container_command(source_path, image_id)
     command += ["/opt/python/bin/python", str(SKILL_DIR / "scripts" / "render.py")]
-    command += [str(source_path), str(work_dir), f"--scale={scale}"]
+    command += [str(source_path), f"--scale={scale}"]
     if svg:
         command.append("--svg")
 

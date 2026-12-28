@@ -5,6 +5,8 @@ rcParams では指定できない引数の既定値や描画後の調整を、�
 """
 
 import functools
+import inspect
+import itertools
 from collections.abc import Callable
 from typing import Any
 
@@ -26,33 +28,38 @@ def customize(
     method_name: str,
     *,
     after: Callable[[Any, Any], Any] | None = None,
-    place: int | None = None,
     **defaults: Any,
 ) -> None:
     """クラス `owner` のメソッド `method_name` を、既定値補完と後処理を行うラッパーへ差し替える。
 
     副作用として `owner` の属性を書き換える。`defaults` には補完する引数名と既定値を渡す。
     既定値が呼び出し可能オブジェクトの場合は、利用者から渡されたキーワード引数辞書を引数として
-    呼び出し、返り値が None 以外のときのみ既定値として設定する。`place` には `defaults` の
-    先頭引数を位置引数として受け取れる位置 (self を除き 1 始まり) を指定する。`after` は
-    元のメソッド実行後に `(対象インスタンス, 元の戻り値)` を受け取る後処理関数であり、None 以外を
-    返した場合はその値が最終的な戻り値となる。
+    呼び出し、返り値が None 以外のときのみ既定値として設定する。`after` は元のメソッド実行後に
+    `(対象インスタンス, 元の戻り値)` を受け取る後処理関数であり、None 以外を返した場合はその値が
+    最終的な戻り値となる。
     """
     original = getattr(owner, method_name)
+    # 位置引数で指定された項目を特定するため、self と `*args` 以降を除く引数名を定義順に並べる。
+    # 位置引数での指定が非推奨の引数は、定義上はキーワード専用でも受け付けられるため除外しない。
+    params = inspect.signature(original).parameters.values()
+    positional_names = [
+        param.name
+        for param in itertools.takewhile(lambda param: param.kind != param.VAR_POSITIONAL, params)
+    ][1:]
 
     @functools.wraps(original)
     def wrapper(self: Any, *args: Any, **options: Any) -> Any:
         """既定値を補って元のメソッドを呼び出し、必要に応じて後処理を実行する。"""
-        # 位置引数または別名キーワード引数で既に指定されている項目を除き、既定値を補完する。
-        positional_keys = list(defaults)[:1] if place and len(args) >= place else []
+        # 利用者が位置引数・キーワード引数・別名のいずれかで指定した項目を除き、既定値を補完する。
+        given_names = {*positional_names[: len(args)], *options}
         for param_name, default_value in defaults.items():
-            if param_name in positional_keys or any(
-                param_name in aliases and aliases & options.keys() for aliases in PARAMETER_ALIASES
+            if param_name in given_names or any(
+                param_name in aliases and aliases & given_names for aliases in PARAMETER_ALIASES
             ):
                 continue
             resolved_value = default_value(options) if callable(default_value) else default_value
             if resolved_value is not None:
-                options.setdefault(param_name, resolved_value)
+                options[param_name] = resolved_value
 
         # 元のメソッドを実行し、後処理関数が代替値を返した場合はそちらを採用する。
         result = original(self, *args, **options)

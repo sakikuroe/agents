@@ -15,7 +15,6 @@ from typing import Any
 
 import numpy as np
 from matplotlib import category, rcParams
-from matplotlib.artist import Artist
 from matplotlib.axes import Axes
 from matplotlib.collections import PathCollection
 from matplotlib.colorbar import Colorbar
@@ -117,20 +116,16 @@ def _write_values(
 class _Loose(TransformedBbox):
     """グラフ枠の四方を 5bp 外側へ拡張したクリップ領域。軸の端にある点の欠けを防ぐ。"""
 
-    # 1/72 インチ (1bp) あたりの画素数。`_loosen` がインスタンス生成時に設定する。
-    px_per_pt: float
+    def __init__(self, ax: Axes) -> None:
+        """`ax` の枠を基準とするクリップ領域を作成する。"""
+        super().__init__(Bbox.unit(), ax.transAxes)
+        # 1/72 インチ (1bp) あたりの画素数。
+        self._px_per_pt = ax.get_figure(root=True).dpi / 72
 
     def get_points(self) -> np.ndarray:
         """左下と右上の 2 点の座標 (単位は画素) を、元の枠から 5bp ずつ外側へ広げて返す。"""
         # 行 0 が左下 `(x0, y0)`、行 1 が右上 `(x1, y1)` のため、左下を負方向・右上を正方向へずらす。
-        return super().get_points() + np.array([[-5], [5]]) * self.px_per_pt
-
-
-def _loosen(ax: Axes, mark: Artist) -> None:
-    """`mark` のクリップ領域をグラフ枠から四方 5bp 外側まで拡張する。"""
-    clip_box = _Loose(Bbox.unit(), ax.transAxes)
-    clip_box.px_per_pt = ax.get_figure(root=True).dpi / 72
-    mark.set_clip_box(clip_box)
+        return super().get_points() + np.array([[-5], [5]]) * self._px_per_pt
 
 
 def _ring_markers(ax: Axes, lines: Iterable[Line2D]) -> None:
@@ -138,7 +133,7 @@ def _ring_markers(ax: Axes, lines: Iterable[Line2D]) -> None:
     for line in lines:
         if line.get_marker() in ("None", "none", "", " ", None):
             continue
-        _loosen(ax, line)
+        line.set_clip_box(_Loose(ax))
         # 縁色が線色と異なる場合は利用者が明示的に縁色を指定しているため上書きしない。
         if (
             MarkerStyle(line.get_marker()).is_filled()
@@ -149,7 +144,7 @@ def _ring_markers(ax: Axes, lines: Iterable[Line2D]) -> None:
 
 def _spread_points(ax: Axes, points: PathCollection) -> None:
     """散布図の点群に対しクリップ領域を広げ、数値軸どうしの散布図では縦横両方向のグリッドを表示する。"""
-    _loosen(ax, points)
+    points.set_clip_box(_Loose(ax))
     # カテゴリ軸を含む場合は棒グラフやドットプロットに準じて既定のグリッド設定を維持する。
     if not any(isinstance(axis.units, category.UnitData) for axis in (ax.xaxis, ax.yaxis)):
         ax.grid(True)
@@ -220,13 +215,12 @@ customize(Axes, "fill_between", linewidth=0)
 customize(
     Axes,
     "bar",
-    place=3,
     width=0.5,
     edgecolor=lambda options: "white" if _is_stacked(options) else None,
     linewidth=lambda options: 1 if _is_stacked(options) else None,
     after=_stand_bars,
 )
-customize(Axes, "barh", place=3, height=0.5)
+customize(Axes, "barh", height=0.5)
 customize(Axes, "grouped_bar", group_spacing=0.8, bar_spacing=0.06)
 Axes.bar_label = _write_values
 # ヒストグラムの棒は白い境界線で区切るが、輪郭線のみ描く `step` では白線が背景に紛れるため
@@ -269,4 +263,4 @@ customize(
     loc="lower right",
     bbox_to_anchor=lambda options: (1, 1) if options["loc"] == "lower right" else None,
 )
-customize(FigureBase, "colorbar", place=2, cax=_beside, aspect=28, pad=0.03, after=_trim_colorbar)
+customize(FigureBase, "colorbar", cax=_beside, aspect=28, pad=0.03, after=_trim_colorbar)

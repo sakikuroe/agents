@@ -48,18 +48,20 @@ def main() -> None:
     図が 1 つも生成されなかった場合や、プログラム実行・LaTeX 組版で例外が発生した場合は、
     利用者が原因を特定できるメッセージを表示して非 0 で終了する。
     """
-    # build.py から渡された引数を解析し、中間出力用の build/ ディレクトリーを初期化する。
+    # build.py から渡された引数を解析する。
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
-    parser.add_argument("folder", type=Path)
     parser.add_argument("--scale", type=float)
     parser.add_argument("--svg", action="store_true")
     args = parser.parse_args()
 
-    build_dir = args.folder / "build"
-    # 初回実行時は build_dir が存在しないため、削除時の不在エラーは無視する。
-    shutil.rmtree(build_dir, ignore_errors=True)
-    build_dir.mkdir()
+    # 確認用 PNG と中間ファイルを置く作業ディレクトリーを、ソース別に .cache/ 配下へ作成する。
+    cache_dir = args.source.parent / ".cache"
+    work_dir = cache_dir / args.source.name
+    work_dir.mkdir(parents=True, exist_ok=True)
+    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
+    if not (cache_dir / ".gitignore").exists():
+        (cache_dir / ".gitignore").write_text("*\n")
 
     # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
     # ここで発生する例外は利用者のプログラムに起因するため、すべて捕捉して整形表示する。
@@ -67,7 +69,7 @@ def main() -> None:
         figures = run_program(args.source)
         if not figures:
             sys.exit("error: the script made no figure")
-        combined_pdf = typeset(figures, build_dir)
+        combined_pdf = typeset(figures, work_dir / "build")
         figure_problems = [find_layout_problems(figure) for figure in figures]
     except Exception as error:  # noqa: BLE001
         sys.exit(describe_error(error))
@@ -102,9 +104,7 @@ def main() -> None:
             for warning in warnings:
                 print(f"warning: {stem}: {warning}", file=sys.stderr)
         print(
-            *write_previews(
-                document, figure_stems, args.folder, scale=args.scale, font=HEADING_FONT
-            ),
+            *write_previews(document, figure_stems, work_dir, scale=args.scale, font=HEADING_FONT),
             sep="\n",
         )
 
@@ -146,10 +146,15 @@ def start_manager(self: LatexManager) -> None:
 def typeset(figures: list[Figure], build_dir: Path) -> Path:
     """`figures` の全図を 1 図 1 ページの単一 PDF にまとめて `build_dir` へ出力し、そのパスを返す。
 
-    LaTeX の起動を 1 回に集約して処理時間を短縮する。フォントに存在しない文字が検出された場合は
-    警告を標準エラー出力へ表示して処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出した
-    エラー内容を表示して終了する。
+    中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。LaTeX の起動を 1 回に集約して
+    処理時間を短縮する。フォントに存在しない文字が検出された場合は警告を標準エラー出力へ表示して
+    処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出したエラー内容を表示して終了する。
     """
+    # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
+    # 初回実行時は存在しないため、削除時の不在エラーは無視する。
+    shutil.rmtree(build_dir, ignore_errors=True)
+    build_dir.mkdir()
+
     # 各図を .pgf として書き出し、図ごとのページ寸法を設定して 1 本の TeX ソースへまとめる。
     # \hoffset と \voffset に -1in を指定し、TeX 既定の左・上 1 インチの余白を打ち消す。
     page_commands = []
