@@ -18,8 +18,6 @@
 """
 
 import argparse
-import math
-import os
 import shutil
 import subprocess
 import sys
@@ -66,7 +64,7 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--scale",
-        type=positive_number,
+        type=float,
         default=2,
         help="scale of the images; 1 makes 1/72 inch one pixel (default: 2)",
     )
@@ -78,24 +76,10 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def positive_number(text: str) -> float:
-    """引数の文字列を、0 より大きい有限の数にする。できなければ、argparse が使い方と一緒に表示するエラーを出す。"""
-    try:
-        number = float(text)
-    except ValueError:
-        number = math.nan
-    if not (math.isfinite(number) and number > 0):
-        raise argparse.ArgumentTypeError(f"expected a positive number: {text!r}")
-    return number
-
-
 def project_root(source: Path) -> Path:
     """プログラムのあるプロジェクトの場所。git のリポジトリならその全体で、管理外なら、プログラムのあるフォルダー。"""
-    if shutil.which("git"):
-        command = ["git", "-C", str(source.parent), "rev-parse", "--show-toplevel"]
-        found = subprocess.run(command, capture_output=True, text=True, check=False)
-        return Path(found.stdout.removesuffix("\n") or source.parent)
-    return source.parent
+    folders = (folder for folder in source.parents if (folder / ".git").exists())
+    return next(folders, source.parent)
 
 
 def work_folder(source: Path) -> Path:
@@ -117,11 +101,8 @@ def prepare_container(*, rebuild: bool) -> str:
     if shutil.which("podman") is None:
         sys.exit("error: podman not found; please install it")
 
-    # 前に作ったコンテナがあれば、ふつうはすぐ終わるので、ないときと作り直すときだけ、時間がかかると知らせる。
-    exists = subprocess.run(["podman", "image", "exists", IMAGE], check=False).returncode == 0
-    note = "" if exists and not rebuild else " (the first run takes several minutes to download)"
-    print(f"Preparing the container{note}", file=sys.stderr)
-
+    message = "Preparing the container (the first run takes several minutes to download)"
+    print(message, file=sys.stderr)
     command = ["podman", "build", "--quiet", "--tag", IMAGE, str(SKILL_DIR / "container")]
     if rebuild:
         command.append("--no-cache")
@@ -148,12 +129,6 @@ def container_command(source: Path, image: str, out_dir: Path, variables: list[s
     for folder in {project_root(source), SKILL_DIR}:
         command.append(f"--volume={folder}:{folder}:ro")
     command.append(image)
-
-    # 使う CPU を taskset などで絞って呼ばれたら、コンテナの中も同じ範囲に絞る (自動では伝わらない)。
-    every = range(os.cpu_count())
-    allowed = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else every
-    if len(allowed) < len(every):
-        command += ["taskset", "-c", ",".join(map(str, allowed))]
     return command
 
 

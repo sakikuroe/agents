@@ -18,8 +18,6 @@
 """
 
 import argparse
-import math
-import os
 import re
 import shutil
 import subprocess
@@ -80,7 +78,7 @@ def parse_arguments() -> argparse.Namespace:
     )
     parser.add_argument(
         "--scale",
-        type=positive_number,
+        type=float,
         default=2,
         help="scale of the images; 1 makes 1bp one pixel (default: 2)",
     )
@@ -92,24 +90,10 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def positive_number(text: str) -> float:
-    """引数の文字列を、0 より大きい有限の数にする。できなければ、argparse が使い方と一緒に表示するエラーを出す。"""
-    try:
-        number = float(text)
-    except ValueError:
-        number = math.nan
-    if not (math.isfinite(number) and number > 0):
-        raise argparse.ArgumentTypeError(f"expected a positive number: {text!r}")
-    return number
-
-
 def project_root(source: Path) -> Path:
     """図のあるプロジェクトの場所。git のリポジトリならその全体で、管理外なら、図のあるフォルダー。"""
-    if shutil.which("git"):
-        command = ["git", "-C", str(source.parent), "rev-parse", "--show-toplevel"]
-        found = subprocess.run(command, capture_output=True, text=True, check=False)
-        return Path(found.stdout.removesuffix("\n") or source.parent)
-    return source.parent
+    folders = (folder for folder in source.parents if (folder / ".git").exists())
+    return next(folders, source.parent)
 
 
 def work_folder(source: Path) -> Path:
@@ -131,11 +115,8 @@ def prepare_container(*, rebuild: bool) -> str:
     if shutil.which("podman") is None:
         sys.exit("error: podman not found; please install it")
 
-    # 前に作ったコンテナがあれば、ふつうはすぐ終わるので、ないときと作り直すときだけ、時間がかかると知らせる。
-    exists = subprocess.run(["podman", "image", "exists", IMAGE], check=False).returncode == 0
-    note = "" if exists and not rebuild else " (the first run takes several minutes to download)"
-    print(f"Preparing the container{note}", file=sys.stderr)
-
+    message = "Preparing the container (the first run takes several minutes to download)"
+    print(message, file=sys.stderr)
     command = ["podman", "build", "--quiet", "--tag", IMAGE, str(SKILL_DIR / "container")]
     if rebuild:
         command.append("--no-cache")
@@ -162,12 +143,6 @@ def container_command(source: Path, image: str, out_dir: Path, variables: list[s
     for folder in {project_root(source), SKILL_DIR}:
         command.append(f"--volume={folder}:{folder}:ro")
     command.append(image)
-
-    # 使う CPU を taskset などで絞って呼ばれたら、コンテナの中も同じ範囲に絞る (自動では伝わらない)。
-    every = range(os.cpu_count())
-    allowed = os.sched_getaffinity(0) if hasattr(os, "sched_getaffinity") else every
-    if len(allowed) < len(every):
-        command += ["taskset", "-c", ",".join(map(str, allowed))]
     return command
 
 
@@ -176,12 +151,8 @@ def compile_pdf(source: Path, image: str, out_dir: Path) -> Path:
 
     書体にない文字があれば、警告を表示して続ける。
     """
-    # 途中のファイルは、次に組むときに使い回す。ただし、コンテナが変わったら、初めから組み直す。
-    stamp = out_dir / "container.txt"
-    if out_dir.exists() and not (stamp.exists() and stamp.read_text() == image):
-        shutil.rmtree(out_dir)
-    out_dir.mkdir(exist_ok=True)
-    stamp.write_text(image)
+    shutil.rmtree(out_dir, ignore_errors=True)
+    out_dir.mkdir()
 
     # max_print_line は、長いエラーや警告が、ログの途中で折り返されないようにするための指定。
     variables = [f"TEXINPUTS={SKILL_DIR / 'style'}:", "max_print_line=1000"]
@@ -199,9 +170,6 @@ def compile_pdf(source: Path, image: str, out_dir: Path) -> Path:
     if log_file.exists():
         log = log_file.read_text(errors="replace")
     if result.returncode:
-        # latexmk は、原稿が変わらなければ前回の失敗をそのまま返す。
-        # 原稿の外を直したときのために、次は必ず組み直させる。
-        (out_dir / f"{source.stem}.fdb_latexmk").unlink(missing_ok=True)
         sys.exit(f"error: {find_error(log)}\n(full log: {log_file})")
     for line in sorted(set(re.findall(r"Missing character: .*", log))):
         print(f"warning: {line}", file=sys.stderr)
@@ -237,8 +205,7 @@ def report(pdf: Path, folder: Path, image: str, *, scale: float) -> list[str]:
         names = [pdf.stem]
         if len(document) > 1:
             names = [f"{pdf.stem}-{number}" for number in range(1, len(document) + 1)]
-        # 一覧を作るのは複数ページのときだけなので、書体もそのときだけ取り出す。
-        font = heading_font(pdf, image, folder / "build") if len(document) > 1 else None
+        font = heading_font(pdf, image, folder / "build")
         print(*write_previews(document, names, folder, scale=scale, font=font), sep="\n")
 
         for number, page in enumerate(document, 1):
@@ -247,14 +214,11 @@ def report(pdf: Path, folder: Path, image: str, *, scale: float) -> list[str]:
     return names
 
 
-def heading_font(pdf: Path, image: str, out_dir: Path) -> Path | None:
-    """一覧に添える名前の書体を、コンテナから out_dir に取り出し、その場所を返す。取り出せなければ None を返す。"""
-    # out_dir は、コンテナが変わると空になるので、書体もそのとき取り出し直される。
+def heading_font(pdf: Path, image: str, out_dir: Path) -> Path:
+    """一覧に添える名前の書体を、コンテナから out_dir に取り出し、その場所を返す。"""
     font = out_dir / HEADING_FONT.name
-    if not font.exists():
-        command = [*container_command(pdf, image, out_dir, []), "cp", str(HEADING_FONT), str(font)]
-        if subprocess.run(command, capture_output=True, check=False).returncode:
-            return None
+    command = [*container_command(pdf, image, out_dir, []), "cp", str(HEADING_FONT), str(font)]
+    subprocess.run(command, check=True)
     return font
 
 

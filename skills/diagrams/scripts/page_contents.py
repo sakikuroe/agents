@@ -13,10 +13,6 @@ from typing import NamedTuple
 import pypdfium2 as pdfium
 import pypdfium2.raw as fpdf
 
-# 座標を移す行列 (a, b, c, d, e, f)。点 (x, y) は (a x + c y + e, b x + d y + f) に移る。
-Matrix = tuple[float, float, float, float, float, float]
-IDENTITY: Matrix = (1.0, 0.0, 0.0, 1.0, 0.0, 0.0)
-
 
 @dataclass(frozen=True)
 class Point:
@@ -210,26 +206,22 @@ def _rgba(get: Callable[..., int], *args: object) -> tuple[int, ...] | None:
 
 def read_drawings(page: pdfium.PdfPage) -> list[Drawing]:
     """ページのパスのうち、塗りか線のあるものを、描かれる順に返す。フォームの中のパスも読む。"""
-    drawings: list[Drawing] = []
-    page_height = page.get_height()
-
-    def collect(page_object: fpdf.FPDF_PAGEOBJECT, outer: Matrix) -> None:
-        """page_object がパスなら読み、フォームなら中のオブジェクトを順に読む。"""
-        matrix = _object_matrix(page_object, outer)
-        kind = fpdf.FPDFPageObj_GetType(page_object)
-        if kind == fpdf.FPDF_PAGEOBJ_PATH:
-            if drawing := _read_path(page_object, matrix, page_height):
-                drawings.append(drawing)
-        elif kind == fpdf.FPDF_PAGEOBJ_FORM:
-            for index in range(fpdf.FPDFFormObj_CountObjects(page_object)):
-                collect(fpdf.FPDFFormObj_GetObject(page_object, index), matrix)
-
-    for index in range(fpdf.FPDFPage_CountObjects(page.raw)):
-        collect(fpdf.FPDFPage_GetObject(page.raw, index), IDENTITY)
+    drawings = []
+    for path in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
+        # フォームの中の座標は、外側のフォームの行列を順に掛けると、ページの座標になる。
+        matrix = path.get_matrix()
+        form = path.container
+        while form:
+            matrix = matrix.multiply(form.get_matrix())
+            form = form.container
+        if drawing := _read_path(path, matrix, page.get_height()):
+            drawings.append(drawing)
     return drawings
 
 
-def _read_path(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) -> Drawing | None:
+def _read_path(
+    path: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
+) -> Drawing | None:
     """パス 1 つを読む。塗りも線もなければ None を返す。色が読めなければ黒とする。"""
     fill_mode, stroked = ctypes.c_int(), fpdf.FPDF_BOOL()
     fpdf.FPDFPath_GetDrawMode(path, ctypes.byref(fill_mode), ctypes.byref(stroked))
@@ -248,7 +240,7 @@ def _read_path(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) -
         stroke_width = ctypes.c_float()
         fpdf.FPDFPageObj_GetStrokeWidth(path, ctypes.byref(stroke_width))
         # 行列が図形を拡大していれば、線の太さも同じ割合で太くなる。
-        a, b, c, d, _, _ = matrix
+        a, b, c, d, _, _ = matrix.get()
         width = stroke_width.value * math.sqrt(abs(a * d - b * c))
 
     kind = ("f" if filled else "") + ("s" if stroked.value else "")
@@ -258,9 +250,10 @@ def _read_path(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) -
     return Drawing(kind, items, rect, fill, fill_opacity, color, width)
 
 
-def _path_items(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) -> list[tuple]:
+def _path_items(
+    path: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
+) -> list[tuple]:
     """パスを、線分と曲線の部品の並びにする。閉じる印のある所では、始点に戻る線分を足す。"""
-    a, b, c, d, e, f = matrix
     items: list[tuple] = []
     start = last = Point(0, 0)
     controls: list[Point] = []
@@ -269,7 +262,8 @@ def _path_items(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) 
         x, y = ctypes.c_float(), ctypes.c_float()
         fpdf.FPDFPathSegment_GetPoint(segment, ctypes.byref(x), ctypes.byref(y))
         # 行列で移してから、左上が原点の座標に直す。
-        point = Point(a * x.value + c * y.value + e, page_height - (b * x.value + d * y.value + f))
+        page_x, page_y = matrix.on_point(x.value, y.value)
+        point = Point(page_x, page_height - page_y)
         kind = fpdf.FPDFPathSegment_GetType(segment)
         if kind == fpdf.FPDF_SEGMENT_MOVETO:
             start = last = point
@@ -289,19 +283,3 @@ def _path_items(path: fpdf.FPDF_PAGEOBJECT, matrix: Matrix, page_height: float) 
                 items.append(("l", last, start))
             last = start
     return items
-
-
-def _object_matrix(page_object: fpdf.FPDF_PAGEOBJECT, outer: Matrix) -> Matrix:
-    """オブジェクトの中の座標を、ページの座標に移す行列。outer は、オブジェクトを含むフォームの行列。"""
-    inner = fpdf.FS_MATRIX()
-    fpdf.FPDFPageObj_GetMatrix(page_object, ctypes.byref(inner))
-    # inner で移してから、outer で移す。
-    a, b, c, d, e, f = outer
-    return (
-        a * inner.a + c * inner.b,
-        b * inner.a + d * inner.b,
-        a * inner.c + c * inner.d,
-        b * inner.c + d * inner.d,
-        a * inner.e + c * inner.f + e,
-        b * inner.e + d * inner.f + f,
-    )

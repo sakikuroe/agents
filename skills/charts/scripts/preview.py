@@ -20,12 +20,12 @@ def write_previews(
     folder: Path,
     *,
     scale: float,
-    font: Path | None,
+    font: Path,
 ) -> list[str]:
     """各ページの画像を「名前.png」として folder に書き、利用者に知らせる内容を 1 行ずつ返す。
 
     names はページごとの名前で、数は document のページ数と同じ。scale は、1/72 インチを何画素にするか。
-    font は、一覧に添える名前の書体。None なら Pillow の既定の書体にする (和文の字はない)。
+    font は、一覧に添える名前の書体。
     folder にあるほかの .png は、前回の画像の残りとみなして消す。
     """
     # 前回と中身が変わったページだけを書き換え、その番号を覚えておく。
@@ -68,7 +68,7 @@ def write_previews(
 
 
 def _draw_sheet(
-    document: pdfium.PdfDocument, names: list[str], pages: range, font: Path | None
+    document: pdfium.PdfDocument, names: list[str], pages: range, font: Path
 ) -> Image.Image:
     """pages の番号 (0 から数える) のページを、縮めて、名前を添えて並べた画像を返す。ページは 1 つ以上あること。"""
     # マスの高さは、最も縦長のページに合わせる。ただし、縦長のページで一覧が長くなりすぎないように、幅までに抑える。
@@ -85,7 +85,7 @@ def _draw_sheet(
         "RGB", (1900 + gap, math.ceil(rows * (height + title + gap) + gap)), "#cccccc"
     )
     draw = ImageDraw.Draw(sheet)
-    heading = ImageFont.truetype(font, 17) if font else ImageFont.load_default(size=17)
+    heading = ImageFont.truetype(font, 17)
     for index, (number, (page_width, page_height)) in enumerate(zip(pages, sizes, strict=True)):
         row, column = divmod(index, columns)
         left, top = gap + column * width, gap + row * (height + title + gap)

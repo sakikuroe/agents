@@ -55,7 +55,13 @@ def main() -> None:
     except Exception as error:  # noqa: BLE001
         sys.exit(describe_error(error))
 
-    stems = figure_stems(args.source, figures)
+    # 図が 2 つ以上なら、プログラムの名前に、図に付けた名前か、1 から数えた番号を付ける。
+    stems = [args.source.stem]
+    if len(figures) > 1:
+        stems = [
+            f"{args.source.stem}-{figure.get_label() or number}"
+            for number, figure in enumerate(figures, 1)
+        ]
     with pdfium.PdfDocument(book) as document:
         for number, (stem, warnings) in enumerate(zip(stems, problems, strict=True)):
             # 1 ページだけの PDF に分ける。名前に「.」が入ることもあるので、with_suffix は使わない。
@@ -172,27 +178,6 @@ def find_latex_error(output: str) -> str:
     pattern = r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))"
     found = re.search(pattern, output, re.MULTILINE | re.DOTALL)
     return found[0] if found else output[-1500:]
-
-
-def figure_stems(source: Path, figures: list[Figure]) -> list[str]:
-    """図ごとの、拡張子を除いたファイルの名前。
-
-    図が 1 つなら、プログラムと同じ名前にする。2 つ以上なら、図に付けた名前か、1 から数えた番号を後ろに付ける。
-    ファイルの名前にできない名前の図や、同じ名前になる図があれば、エラーを表示して終了する。
-    """
-    if len(figures) == 1:
-        return [source.stem]
-    stems = []
-    for number, figure in enumerate(figures, 1):
-        label = figure.get_label()
-        # 「/」はフォルダーの区切りになり、改行やタブは、build.py に図の一覧を渡す行の形を崩す。
-        if "/" in label or not label.isprintable():
-            sys.exit(f"error: the figure name {label!r} cannot be used in a file name")
-        stem = f"{source.stem}-{label or number}"
-        if stem in stems:
-            sys.exit(f"error: two figures would both be saved as {stem}; give them different names")
-        stems.append(stem)
-    return stems
 
 
 if __name__ == "__main__":
