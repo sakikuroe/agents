@@ -1,32 +1,40 @@
-"""窓口ごとに並ぶより、1 列に並んで空いた窓口へ進むほうが、平均の待ち時間は半分以下になる。"""
+"""窓口ごとに並ぶ方式より、1 列で待機して空いた窓口へ進む方式のほうが平均待ち時間が半分以下になることを示す見本グラフ。"""
 
 import matplotlib.pyplot as plt
 import numpy as np
 from figstyle import label, name_lines
 
 
-# 窓口が 2 つあり、客の来る間隔と対応にかかる時間が、どちらも指数分布に従うときの理論値
-def separate(usage):
-    return usage / (1 - usage)
+def separate(utilization: np.ndarray | float) -> np.ndarray | float:
+    """独立した 2 窓口 (M/M/1 × 2) における平均待ち時間 (平均対応時間 = 1) の理論値を返す。
+
+    `utilization` は各窓口の稼働率であり、0 以上 1 未満の範囲で指定する。
+    """
+    return utilization / (1 - utilization)
 
 
-def single(usage):
-    return usage**2 / (1 - usage**2)
+def single(utilization: np.ndarray | float) -> np.ndarray | float:
+    """共通 1 列・2 窓口 (M/M/2) における平均待ち時間 (平均対応時間 = 1) の理論値を返す。
+
+    `utilization` は各窓口の稼働率であり、0 以上 1 未満の範囲で指定する。
+    """
+    return utilization**2 / (1 - utilization**2)
 
 
+# 稼働率 0〜90% の範囲で両方式の理論曲線を描き、代表点 (稼働率 80%) の値を強調表示する。
 fig, ax = plt.subplots()
-usage = np.linspace(0, 0.9, 200)
-for waiting, color, name, side in (
+utilization = np.linspace(0, 0.9, 200)
+for wait_time_fn, color, series_label, label_side in (
     (separate, "gray-400", "窓口ごとに並ぶ", "above left"),
     (single, "blue", "1 列に並ぶ", "below right"),
 ):
-    ax.plot(usage, waiting(usage), color=color, label=name)
-    ax.plot(0.8, waiting(0.8), "o", color=color)
+    ax.plot(utilization, wait_time_fn(utilization), color=color, label=series_label)
+    ax.plot(0.8, wait_time_fn(0.8), "o", color=color)
     label(
         ax,
-        f"{waiting(0.8):.1f}",
-        (0.8, waiting(0.8)),
-        side,
+        f"{wait_time_fn(0.8):.1f}",
+        (0.8, wait_time_fn(0.8)),
+        label_side,
         "blue" if color == "blue" else "gray-600",
     )
 name_lines(ax)

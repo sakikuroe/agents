@@ -1,4 +1,8 @@
-"""色とテーマ、rcParams で決まる見た目。読み込むと、matplotlib の既定の設定が変わる。"""
+"""色とテーマの定義および `matplotlib.rcParams` による既定の見た目を設定するモジュール。
+
+このモジュールを読み込むと、`standard` テーマが即座に適用され、PGF (LuaLaTeX) バックエンドと
+figstyle 共通の組版・配色設定が有効になる。
+"""
 
 from collections.abc import Iterable
 from typing import Any
@@ -7,9 +11,14 @@ import matplotlib
 import numpy as np
 from matplotlib import colors, cycler
 
-# ======== 色 ========
-# テーマごとの色。grays は灰色、hues は色ごとの 4 段階 (淡 light・中 mid・主 main・濃 deep)、cycle は系列に使う順、
-# sequence は colormap の sequential が等間隔に通る色、head は arrow の矢尻の形
+# ======== 色とテーマの定義 ========
+# テーマごとの配色および矢尻形状の定義。
+# 各キーの意味は次のとおりである。
+#   grays     gray-50 から gray-900 までの 10 段階の 16 進色コード
+#   hues      各色相の 4 段階 (light・mid・main・deep) の 16 進色コード
+#   cycle     色指定を省略した複数系列に順番に割り当てる色名
+#   sequence  カラーマップ `sequential` が等間隔に通過する 11 色の 16 進色コード
+#   head      `parts.arrow` が使用する matplotlib の arrowstyle 文字列
 THEMES = {
     "standard": {
         "grays": "F6F7F9 EAEEF2 D5DCE4 C3CCD6 858E9A 676A70 4F5257 373B42 2A2B2E 1C1B19",
@@ -23,7 +32,7 @@ THEMES = {
             "rose": "FCEFF5 F4B6D3 C64086 912A62",
         },
         "cycle": ("blue", "red", "amber", "green", "purple"),
-        # sequence は、blue-deep から green-mid を経て yellow へ、濁った色を通らないように埋めたもの
+        # `blue-deep` から `green-mid` を経て `yellow` へ、中間で色が濁らないよう調整した 11 色。
         "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
         "head": "->,head_length=0.5,head_width=0.5",
     },
@@ -38,72 +47,78 @@ THEMES = {
             "purple": "EEEBF4 B1A0CA 5B407F 422C5F",
             "rose": "F7EAEE D99BB2 993961 702646",
         },
-        # 赤は、悪化や危険を示すときのために空けておく
+        # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "blue-mid", "amber", "green", "gray-300"),
         "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
         "head": "-|>,head_length=0.8,head_width=0.33",
     },
 }
 
-# 今のテーマの灰色と色。書き手が import した辞書にも新しい色が入るように、use は、中身だけを書き換える
+# 現在有効なテーマの灰色 (キーは 50〜900 の 10 段階) と色相 (キーは色名、値は 4 段階のタプル)。
+# `from figstyle import GRAYS, HUES` で取り込んだ参照先にも変更が反映されるよう、
+# `use` は辞書オブジェクト自体を差し替えず中身のみを更新する。
 GRAYS: dict[int, str] = {}
 HUES: dict[str, tuple[str, ...]] = {}
 
-# 今のテーマの設定 (THEMES の値の 1 つ)
+# 現在有効なテーマの設定辞書 (`THEMES` の値のコピー)。`parts.arrow` などが参照する。
 current: dict[str, Any] = {}
 
 
 def use(theme: str = "standard") -> None:
-    """テーマを選ぶ。色は描くときに決まるので、プログラムの最初に 1 回だけ呼ぶ。
+    """配色テーマを `theme` へ切り替える。
 
-    知らないテーマなら、ValueError を送出する。
+    色は描画時に解決されるため、プログラム冒頭で 1 回呼び出せば以降のすべての図へ反映される。
+    副作用として `GRAYS`・`HUES`・`current`、matplotlib の名前付き色マップ、カラーマップ、
+    および `rcParams` の配色設定を更新する。`THEMES` に存在しない名前を渡した場合は `ValueError` を送出する。
     """
+    # テーマ名の妥当性を確認し、モジュール内の共有辞書をインプレースで更新する。
     if theme not in THEMES:
         raise ValueError(f"unknown theme {theme!r} (choose from {', '.join(THEMES)})")
     current.update(THEMES[theme])
-    steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
-    GRAYS.update(zip(steps, _codes(current["grays"])))
+    gray_steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
+    GRAYS.update(zip(gray_steps, _codes(current["grays"])))
     HUES.update({hue: _codes(codes) for hue, codes in current["hues"].items()})
 
-    # 1 つずつ登録する。まとめて update すると、matplotlib が覚えている古い色が残る。
-    names = _color_names()
-    for name, value in names.items():
+    # matplotlib 側の内部キャッシュを確実に無効化するため、update ではなく 1 件ずつ代入する。
+    named_colors = _color_names()
+    for name, value in named_colors.items():
         colors.get_named_colors_mapping()[name] = value
 
+    # カラーマップと rcParams のテーマ依存項目を更新する。
     _register_colormaps()
-    # legend.labelcolor だけは、色の名前を受け付けない。
+    # `legend.labelcolor` はカスタム色名を受け付けないため、16 進色コードを直接設定する。
     matplotlib.rcParams["legend.labelcolor"] = GRAYS[700]
     matplotlib.rcParams["axes.prop_cycle"] = cycler(
-        color=[names[name] for name in current["cycle"]]
+        color=[named_colors[name] for name in current["cycle"]]
     )
 
 
 def _color_names() -> dict[str, str]:
-    """今のテーマの、色の名前と色コード。"""
-    names = {f"gray-{step}": value for step, value in GRAYS.items()}
-    for hue, steps in HUES.items():
-        for step, value in zip(("light", "mid", "main", "deep"), steps):
-            names[f"{hue}-{step}"] = value
-        names[hue] = names[f"{hue}-main"]
+    """現在有効なテーマにおける色名から `#RRGGBB` 文字列への対応辞書を返す。"""
+    named_colors = {f"gray-{step}": value for step, value in GRAYS.items()}
+    for hue, shades in HUES.items():
+        for shade_name, value in zip(("light", "mid", "main", "deep"), shades):
+            named_colors[f"{hue}-{shade_name}"] = value
+        named_colors[hue] = named_colors[f"{hue}-main"]
 
-    # matplotlib がもともと持つ名前 (red や "k" など) も、このデザインの色に置き換える。
-    return names | {
+    # matplotlib 標準の色名 (`red` や `"k"` など) も figstyle の配色へ統一して上書きする。
+    return named_colors | {
         "gray": GRAYS[600],
         "grey": GRAYS[600],
-        "orange": names["amber"],
+        "orange": named_colors["amber"],
         "black": GRAYS[900],
         "k": GRAYS[900],
-        "b": names["blue"],
-        "r": names["red"],
-        "g": names["green"],
-        "y": names["yellow"],
+        "b": named_colors["blue"],
+        "r": named_colors["red"],
+        "g": named_colors["green"],
+        "y": named_colors["yellow"],
     }
 
 
 def _register_colormaps() -> None:
-    """今のテーマの色で colormap を作り、matplotlib に登録する。同じ名前のものがあれば、置き換える。"""
+    """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。"""
     light, mid, main, deep = range(4)
-    alert = (
+    alert_colors = (
         HUES["yellow"][light],
         HUES["amber"][mid],
         HUES["amber"][main],
@@ -112,44 +127,45 @@ def _register_colormaps() -> None:
     )
     colormaps = {
         "sequential": blend(_codes(current["sequence"]), np.linspace(0, 1, 11)),
-        "alert": blend(alert, (0, 0.2, 0.45, 0.8, 1)),
-        # 青の濃い順 (light を除く)、中央の灰色、赤の淡い順 (light を除く) に並べる。
+        "alert": blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
+        # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
         "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
     }
-    for name, steps in colormaps.items():
-        shades = colors.LinearSegmentedColormap.from_list(name, steps)
-        # 名前の後ろに _r を付けると、向きが逆になる。
-        for shade in (shades, shades.reversed()):
-            matplotlib.colormaps.unregister(shade.name)
-            matplotlib.colormaps.register(shade)
+    for cmap_name, cmap_stops in colormaps.items():
+        cmap = colors.LinearSegmentedColormap.from_list(cmap_name, cmap_stops)
+        # 反転版 (`<name>_r`) も同時に登録し、既存の同名カラーマップがあれば置き換える。
+        for variant in (cmap, cmap.reversed()):
+            matplotlib.colormaps.unregister(variant.name)
+            matplotlib.colormaps.register(variant)
 
 
-def _codes(text: str) -> tuple[str, ...]:
-    """空白で区切った色コードを分け、それぞれの先頭に # を付ける。"""
-    return tuple(f"#{code}" for code in text.split())
+def _codes(hex_list: str) -> tuple[str, ...]:
+    """空白区切りの 6 桁 16 進色コード列 `hex_list` を分割し、先頭に `#` を付けたタプルで返す。"""
+    return tuple(f"#{code}" for code in hex_list.split())
 
 
 def text_on_fill(color: Any) -> str:
-    """その色の面に重ねる文字の色。明るい面には gray-900、暗い面には白を使う。"""
-    # 光の強さに、目の感度に合わせた重みを付けて、面の明るさ (0 から 1) を求める。
-    lightness = _to_linear(np.array(colors.to_rgb(color))) @ (0.2126, 0.7152, 0.0722)
-    return GRAYS[900] if lightness > 0.25 else "white"
+    """塗り色 `color` の上で十分なコントラストが得られる文字色 (`gray-900` または `"white"`) を返す。"""
+    # 線形 RGB へ ITU-R BT.709 (sRGB) の相対輝度係数を掛けて面の明るさ (0〜1) を算出し、0.25 を境に選ぶ。
+    luminance = _to_linear(np.array(colors.to_rgb(color))) @ (0.2126, 0.7152, 0.0722)
+    return GRAYS[900] if luminance > 0.25 else "white"
 
 
 def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
-    """steps の色の間を、見た目の変わり方が一定になる色空間 (OKLab) で埋める。
+    """色列 `steps` の間を、知覚的な変化が均一な OKLab 色空間で 256 段階に補間して返す。
 
-    at は steps の各色を置く位置で、0 から 1 までの小さい順。戻り値は 256 個の色で、それぞれ RGB の 3 つの値 (0 から 1)。
+    `at` は `steps` の各色を配置する位置 (0〜1 の昇順) で、`steps` と同じ長さを持つ必要がある。
+    戻り値は長さ 256 のリストであり、各要素は 0〜1 の範囲に収まる sRGB 3 要素配列である。
     """
-    # Björn Ottosson が公開している OKLab の変換行列 (https://bottosson.github.io/posts/oklab/)。
-    to_cone = np.array(
+    # Björn Ottosson による OKLab の公式変換行列 (https://bottosson.github.io/posts/oklab/)。
+    to_lms = np.array(
         [
             [0.41222, 0.53633, 0.05145],
             [0.21190, 0.68070, 0.10740],
             [0.08830, 0.28172, 0.62998],
         ]
     )
-    to_lab = np.array(
+    to_oklab = np.array(
         [
             [0.21045, 0.79362, -0.00407],
             [1.97800, -2.42859, 0.45059],
@@ -157,28 +173,42 @@ def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
         ]
     )
 
-    # OKLab に直し、3 つの成分をそれぞれ直線で補間する。
-    linear = _to_linear(np.array([colors.to_rgb(step) for step in steps]))
-    lab = np.cbrt(linear @ to_cone.T) @ to_lab.T
-    lab = np.transpose([np.interp(np.linspace(0, 1, 256), at, channel) for channel in lab.T])
+    # 入力色を線形 RGB → LMS → OKLab へ変換し、L・a・b の 3 成分をそれぞれ線形補間する。
+    linear_rgb = _to_linear(np.array([colors.to_rgb(step) for step in steps]))
+    oklab = np.cbrt(linear_rgb @ to_lms.T) @ to_oklab.T
+    interpolated_oklab = np.transpose(
+        [np.interp(np.linspace(0, 1, 256), at, channel) for channel in oklab.T]
+    )
 
-    # 逆の順にたどって RGB に戻す。画面に出せない色は、0 から 1 の範囲に収める。
-    linear = np.clip((lab @ np.linalg.inv(to_lab).T) ** 3 @ np.linalg.inv(to_cone).T, 0, 1)
-    return list(np.where(linear <= 0.0031308, 12.92 * linear, 1.055 * linear ** (1 / 2.4) - 0.055))
+    # OKLab から逆変換して線形 RGB へ戻し、sRGB の色域外を [0, 1] へ丸めてから
+    # IEC 61966-2-1 規格の sRGB ガンマ符号化を適用する。
+    restored_linear = np.clip(
+        (interpolated_oklab @ np.linalg.inv(to_oklab).T) ** 3 @ np.linalg.inv(to_lms).T, 0, 1
+    )
+    return list(
+        np.where(
+            restored_linear <= 0.0031308,
+            12.92 * restored_linear,
+            1.055 * restored_linear ** (1 / 2.4) - 0.055,
+        )
+    )
 
 
 def _to_linear(rgb: np.ndarray) -> np.ndarray:
-    """sRGB の値 (0 から 1) を、光の強さに比例する値に直す。"""
+    """0〜1 の sRGB 配列 `rgb` を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ変換して返す。"""
     return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
 
 
+# 読み込み時の初期テーマとして `standard` を適用する。
 use()
 
 # ======== 既定の見た目 ========
-# 長さと文字の大きさの単位は、どれも 1/72 インチ。色は、テーマを替えても付いてくるように、名前で書く
+# 長さと文字サイズの単位は断りがない限り 1/72 インチ (1bp)。
+# 色には `use()` でのテーマ切替が自動追従するよう、16 進コードではなく色名を使用する。
 matplotlib.use("pgf")
 matplotlib.rcParams.update(
     {
+        # 4.8 x 3.2 インチ (122 x 81 mm) の幅は、論文の 1 段 (幅 85 mm) の約 1.4 倍にあたる。
         "figure.figsize": (4.8, 3.2),
         "figure.constrained_layout.use": True,
         "figure.constrained_layout.h_pad": 6 / 72,
@@ -268,7 +298,7 @@ matplotlib.rcParams.update(
         "pgf.rcfonts": False,
         "pgf.preamble": r"""
 \usepackage[match]{luatexja-fontspec}
-% 斜体の書体はないので、傾けて作る
+% Tsubura Sans には斜体書体が存在しないため、立体を 0.2 傾けて擬似斜体とする。
 \setmainfont{Tsubura Sans R00}[
   ItalicFont=Tsubura Sans R00, ItalicFeatures={FakeSlant=0.2},
   BoldItalicFont=Tsubura Sans R00 Bold, BoldItalicFeatures={FakeSlant=0.2}]
@@ -276,20 +306,20 @@ matplotlib.rcParams.update(
   ItalicFont=Tsubura Sans R00, ItalicFeatures={FakeSlant=0.2},
   BoldItalicFont=Tsubura Sans R00 Bold, BoldItalicFeatures={FakeSlant=0.2}]
 \setmonofont{Tsubura Mono R20}
-% 和文を欧文と同じ大きさにし、字幅は書体の値をそのまま使う
+% 和文の拡大率を欧文と同じ 1 にそろえ、プロポーショナル JFM で書体本来の字幅を使用する。
 \setmainjfont{Tsubura Sans R00}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
 \setsansjfont{Tsubura Sans R00}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
 \setmonojfont{Tsubura Mono R20}[Scale=1, YokoFeatures={JFM=prop}, BoldFeatures={YokoFeatures={JFM=prop}}]
 \ltjsetparameter{kanjiskip=0pt, xkanjiskip=0pt}
-% 数式は Noto Sans Math。花文字と太字だけは Lete Sans Math から取る
-% mathtools は先に読み込む。後から読み込むと、\underbrace などの横向きの括弧が崩れる
+% 数式には Noto Sans Math を用い、花文字と太字のみ Lete Sans Math から取得する。
+% mathtools は unicode-math より先に読み込む必要がある (後から読み込むと \underbrace などの横向き括弧が崩れる)。
 \usepackage{mathtools}
 \usepackage{cellspace}
 \usepackage[mathrm=sym]{unicode-math}
-% 書体が持つ添え字用の字形は、小さい字でも読めるように線が太い。図の字は大きいので、添え字にも普通の字形を使う
-% (script-features と sscript-features を空にする)。
-% ただし、プライム (′ など) は、添え字用の字形だけが正しい大きさで描かれている。普通の字形は、上付きの位置に
-% 持ち上げて縮めると小さくなりすぎる。そこで、プライムだけは、いつも添え字用の字形 (ssty1) で描く
+% 数式フォントの添字専用字形は小さい文字でも読めるよう線が太いが、図中の文字は大きいため
+% script-features と sscript-features を空にして通常字形を用いる。
+% ただしプライム記号 (′ など) のみ通常字形を縮小すると小さくなりすぎるため、
+% Lua のフォント機能で常に添字用字形 (ssty1) へ置換する。
 \directlua{
   fonts.handlers.otf.addfeature{
     name = "prim",
@@ -301,23 +331,25 @@ matplotlib.rcParams.update(
     },
   }
 }
+% 倍率 1.017・1.077 は本文書体の小文字高さへ数式書体を合わせる値である (Lete はメトリクス登録値が実寸と異なり自動整合しない)。
 \setmathfont{Noto Sans Math}[Scale=1.017, script-features={}, sscript-features={}, RawFeature={+prim}]
 \setmathfont{LeteSansMath.otf}[Scale=1.077, range={scr, bfscr, bfup, bfit}, script-features={}, sscript-features={}]
-\setmathfont{LeteSansMath.otf}[Scale=1.077, range={cal, bfcal}, StylisticSet=1, script-features={}, sscript-features={}]  % 飾りの少ない字形
+% StylisticSet=1 により装飾の少ないカリグラフィ字形を選択する。
+\setmathfont{LeteSansMath.otf}[Scale=1.077, range={cal, bfcal}, StylisticSet=1, script-features={}, sscript-features={}]
 \newcommand{\bm}[1]{\symbfit{#1}}
 \makeatletter
-% 行列・cases・array・tabular の余白。em はその場の字の大きさなので、字の大きさや行送りが違っても同じ見た目になる
-% 行の高さは、1.44 字と「中身 + 上下 0.2 字ずつ」の大きいほう。括弧は中身と同じ長さか、それより長くする
+% 行列・cases・array・tabular の行高と括弧寸法を em 基準で設定し、文字サイズによらず見た目を統一する。
+% 行高は 1.44em と「内容の高さ + 上下各 0.2em」の大きいほうとし、括弧は内容を完全に覆う長さとする。
 \renewcommand{\arraystretch}{\fpeval{1.44*\strip@pt\dimexpr1em\relax/\strip@pt\dimexpr\ht\strutbox+\dp\strutbox\relax}}
 \setlength{\delimitershortfall}{0pt}
-% amsmath の行列と cases の定義を、上下の余白を足す cellspace の列 (S) を使うものに替える。
-% 括弧の内側には、行列では列の間の半分 (\arraycolsep)、cases では 0.2 字の空きをとる
+% amsmath の行列環境と cases 環境を、上下余白を自動確保する cellspace 列 (S) を使う定義へ差し替える。
+% 括弧内側の横余白は、行列では \arraycolsep、cases では 0.2em とする。
 \newcommand{\fig@cellspace}{\cellspacetoplimit0.2em\cellspacebottomlimit0.2em\let\@ifnextchar\new@ifnextchar}
 \def\env@matrix{\fig@cellspace\array{*\c@MaxMatrixCols{>{$}Sc<{$}}}}
 \def\endmatrix{\endarray}
 \def\env@cases{\fig@cellspace\left\lbrace\array{@{\hskip0.2em}>{$}Sl<{$}@{\quad}>{$}Sl<{$}@{}}}
 \makeatother
-% 複数行の式の行の間に足す空き (標準の文字の大きさ 11 の 0.5 字)
+% 複数行の数式における行間の追加空き (目盛り・注記の標準サイズ 11bp の 0.5 倍)。
 \setlength{\jot}{5.5bp}
 \frenchspacing
 """,

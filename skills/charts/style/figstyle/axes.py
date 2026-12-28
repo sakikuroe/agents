@@ -1,4 +1,9 @@
-"""軸の範囲と目盛り、軸の線、軸の名前、題名。読み込むと、matplotlib の動きが変わる。"""
+"""軸の範囲・目盛り・軸線・軸ラベル・タイトルの既定挙動を設定するモジュール。
+
+このモジュールを読み込むだけで、matplotlib の線形軸・カテゴリ軸・日付軸・タイトル配置の
+挙動が figstyle の規約に合わせて切り替わる。長さの単位は断りがない限り 1/72 インチ (1bp) で
+あり、画素単位が必要な箇所では `dpi / 72` を掛けて換算する。
+"""
 
 import datetime
 import functools
@@ -19,22 +24,20 @@ from matplotlib.transforms import Bbox
 from ._patch import customize
 from .theme import GRAYS
 
-# 長さの単位は、どれも 1/72 インチ。画素で指定する所では、dpi / 72 を掛けて直す。
-
 
 class _Ticks(AutoLocator):
-    """数の軸の目盛り。6 つまでに絞り、軸の両端が切りのよい目盛りで終わるように範囲を広げる。"""
+    """数値軸の目盛り配置器。目盛り数を最大 6 個に抑え、軸の両端を切りのよい目盛り値へ広げる。"""
 
     def _raw_ticks(self, low: float, high: float) -> np.ndarray:
-        """low から high までを含む、切りのよい目盛りの位置を、小さい順に返す。"""
-        # 目盛りの間の数は、軸の長さに合わせて 2 から 5 にする。
+        """`low` から `high` までを覆う切りのよい目盛り位置を昇順の配列で返す。"""
+        # 軸の長さに応じた推奨間隔数を 2〜5 区間 (目盛り数 3〜6 個) に収めて過密を防ぐ。
         self._nbins = int(np.clip(self.axis.get_tick_space(), 2, 5)) if self.axis else 5
         return super()._raw_ticks(low, high)
 
     def view_limits(self, low: float, high: float) -> tuple[float, float]:
-        """データの範囲から、軸の範囲 (下限, 上限) を決める。"""
+        """データ範囲 (`low`, `high`) から軸の表示範囲 `(下限, 上限)` を決定して返す。"""
         low, high = super().view_limits(low, high)
-        # 棒の並ぶ軸や、面で埋める図の軸は、広げずに、データの範囲に合わせる (marks.py が _exact に記録する)。
+        # 棒グラフのカテゴリ軸やヒートマップなど、marks.py が `_exact` に記録した軸は範囲を拡張しない。
         if self.axis.axis_name in getattr(self.axis.axes, "_exact", ""):
             return low, high
         ticks = self._raw_ticks(low, high)
@@ -42,59 +45,72 @@ class _Ticks(AutoLocator):
 
 
 class _Numbers(ScalarFormatter):
-    """数の軸の数字。1 万以上になる軸では、3 桁ごとに区切る。"""
+    """数値軸の目盛り文字列整形器。軸上に絶対値 10,000 以上の目盛りがある場合に 3 桁区切りを行う。"""
 
     def __call__(self, value: float, pos: int | None = None) -> str:
-        """目盛りの値を文字にする。区切るかどうかは軸全体で決めるので、1 万より小さい数字も一緒に区切る。"""
+        """目盛り値 `value` を表示用文字列へ変換して返す。
+
+        3 桁区切りの有無は軸全体の目盛り最大絶対値で統一判定するため、同じ軸上にある 10,000 未満の
+        数値にも同じ規則を適用する。`pos` は目盛り位置の連番または None である。
+        """
         text = super().__call__(value, pos)
         if np.max(np.abs(self.locs), initial=0) >= 10000:
-            # 最初に現れる数字の並びが、整数の部分。小数点より後ろは区切らない。
+            # 最初に現れる連続数字 (整数部) のみをカンマ区切りにし、小数部には手を加えない。
             text = re.sub(r"\d+", lambda digits: f"{int(digits[0]):,}", text, count=1)
         return text
 
 
 class _Dates(dates.DateFormatter):
-    """日付の軸の数字。年のような大きい単位は、左端と、変わったところの 2 行目にだけ書く。"""
+    """日付軸の目盛り文字列整形器。年などの上位単位を左端および変化点のみの 2 行目に表示する。"""
 
     def __init__(self) -> None:
-        """元のクラスに必要な書式を、仮に渡す。実際の書式は format_ticks で決める。"""
+        """基底クラス初期化用の仮書式を設定する。実際の書式は `format_ticks` で決定する。"""
         super().__init__("%Y")
 
     def format_ticks(self, values: list[float]) -> list[str]:
-        """軸の目盛りの値を、まとめて文字にする。すべてが年の始まりなら、年だけを 1 行で書く。"""
-        year, month, day, hour = (
+        """matplotlib の日付数値リスト `values` を、各目盛りの表示文字列リストへ変換して返す。
+
+        すべての目盛りが年の先頭 (1 月 1 日 0 時 0 分) である場合は、年のみを 1 行で表示する。
+        """
+        year_fmt, month_fmt, day_fmt, hour_fmt = (
             matplotlib.rcParams[f"date.autoformatter.{unit}"]
             for unit in ("year", "month", "day", "hour")
         )
-        moments = [dates.num2date(value) for value in values]
+        datetimes = [dates.num2date(value) for value in values]
 
-        # 1 行目に書く細かい単位と、2 行目に書く大きい単位を、最も細かい目盛りに合わせて選ぶ。
-        if any((moment.hour, moment.minute) != (0, 0) for moment in moments):
-            fine, coarse = hour, f"{month} {day}"
-        elif any(moment.day != 1 for moment in moments):
-            fine, coarse = day, f"{year} {month}"
-        elif any(moment.month != 1 for moment in moments):
-            fine, coarse = month, year
+        # 目盛り列の中で最も細かい時刻成分に応じて、1 行目の下位単位と 2 行目の上位単位を決める。
+        if any((moment.hour, moment.minute) != (0, 0) for moment in datetimes):
+            fine_fmt, coarse_fmt = hour_fmt, f"{month_fmt} {day_fmt}"
+        elif any(moment.day != 1 for moment in datetimes):
+            fine_fmt, coarse_fmt = day_fmt, f"{year_fmt} {month_fmt}"
+        elif any(moment.month != 1 for moment in datetimes):
+            fine_fmt, coarse_fmt = month_fmt, year_fmt
         else:
-            fine, coarse = year, ""
-        heads = [moment.strftime(coarse) if coarse else "" for moment in moments]
+            fine_fmt, coarse_fmt = year_fmt, ""
+        coarse_labels = [moment.strftime(coarse_fmt) if coarse_fmt else "" for moment in datetimes]
 
-        # 大きい単位が左隣と同じなら省く。そのときも、1 行目の高さがそろうように、2 行目は空のまま残す。
+        # 上位単位が左隣と同一なら表記を省くが、1 行目の縦位置をそろえるため空の 2 行目を残す。
         labels = []
-        for moment, head, last in zip(moments, heads, ["", *heads]):
-            second = f"\n{head if head != last else ''}" if coarse else ""
-            labels.append(moment.strftime(fine) + second)
+        for moment, coarse_label, prev_coarse_label in zip(
+            datetimes, coarse_labels, ["", *coarse_labels]
+        ):
+            second_line = (
+                f"\n{coarse_label if coarse_label != prev_coarse_label else ''}"
+                if coarse_fmt
+                else ""
+            )
+            labels.append(moment.strftime(fine_fmt) + second_line)
         return labels
 
 
 class _DateConverter(dates.DateConverter):
-    """日付のデータを描いた軸に、目盛りの位置と数字を与える。"""
+    """日付型のデータを描画する軸に対し、目盛り配置器と整形器を供給するコンバーター。"""
 
     def axisinfo(self, unit: Any, axis: Axis) -> units.AxisInfo:
-        """元の設定のうち、目盛りの数を 3 から 7 に、数字を _Dates に替えたものを返す。"""
+        """基底クラスの `AxisInfo` に対し、目盛り数を 3〜7 個、整形器を `_Dates` へ差し替えて返す。"""
         info = super().axisinfo(unit, axis)
         info.majloc, info.majfmt = dates.AutoDateLocator(tz=unit, minticks=3, maxticks=7), _Dates()
-        # 月の目盛りの間隔 (か月) は、四半期の区切りに合うものだけにする。
+        # 月単位の間隔 (か月) を四半期と整合する 1・2・3・6 に限定する。
         info.majloc.intervald[dates.MONTHLY] = [1, 2, 3, 6]
         return info
 
@@ -104,7 +120,7 @@ def _number_axis(
     axis: Axis,
     original: Callable[..., Any] = LinearScale.set_default_locators_and_formatters,
 ) -> None:
-    """数の軸の目盛りに、_Ticks と _Numbers を使う。"""
+    """線形数値軸に `_Ticks` と `_Numbers` を既定の目盛り配置器・整形器として設定する。"""
     original(scale, axis)
     axis.set_major_locator(_Ticks())
     axis.set_major_formatter(_Numbers())
@@ -115,8 +131,11 @@ def _name_axis(
     axis: Axis,
     original: Callable[..., Any] = category.StrCategoryConverter.default_units,
 ) -> Any:
-    """名前の並ぶ軸。目盛りの線を省き、縦に並べるときは、書いた順に上から置く。"""
-    # データを描くたびに呼ばれるので、初めの 1 回だけ設定する。
+    """文字列カテゴリ軸の目盛り線を非表示にし、縦軸の場合は定義順に上から並ぶよう反転させる。
+
+    元の `StrCategoryConverter.default_units` の戻り値をそのまま返す。
+    """
+    # データを描画するたびに呼び出されるため、単位が未設定の初回のみ軸スタイルを構成する。
     if axis.units is None:
         axis.set_tick_params(length=0)
         if axis.axis_name == "y":
@@ -128,147 +147,166 @@ def _name_axis(
 
 
 def _name_limits(_: Any, low: float, high: float) -> tuple[float, float]:
-    """名前 1 つに、どれも同じ幅を割り当てる。n 番目 (0 から数える) の名前の幅は、n - 0.5 から n + 0.5 まで。"""
+    """カテゴリ軸の各項目へ均等な幅 1 を割り当てた表示範囲 `(下限, 上限)` を返す。
+
+    0 始まりの n 番目の項目は `[n - 0.5, n + 0.5]` を占めるよう、両端を最も近い半整数へそろえる。
+    """
     return np.floor(low + 0.5) - 0.5, np.ceil(high - 0.5) + 0.5
 
 
+# 線形軸・カテゴリ軸・日付軸の既定ハンドラーを figstyle 仕様へ差し替える。
 LinearScale.set_default_locators_and_formatters = _number_axis
 category.StrCategoryConverter.default_units = staticmethod(_name_axis)
 category.StrCategoryLocator.view_limits = _name_limits
-for _type in (datetime.date, datetime.datetime, np.datetime64):
-    units.registry[_type] = _DateConverter()
+for _date_type in (datetime.date, datetime.datetime, np.datetime64):
+    units.registry[_date_type] = _DateConverter()
 
 
 def _detach_axes(ax: Axes, _: Any) -> None:
-    """軸の線をデータから少し離す。軸の角が、値 0 の点に見えるのを防げる。"""
+    """直交座標の軸線をデータ領域から 6bp 外側へ離し、軸の角が値 0 のデータ点に見えるのを防ぐ。"""
     if ax.name == "rectilinear":
         ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 
 def _mark_zero(axis: Axis, ticks: list[Any]) -> None:
-    """正と負にまたがる軸では、0 の目盛り線を少し濃くする。棒グラフなら、枠の端ではなく 0 の位置に線を引く。"""
+    """正負の両側にまたがる軸で 0 の目盛り線を強調し、棒グラフの基準線の表示を切り替える。"""
+    # 軸範囲が 0 をまたぐかを判定し、棒グラフでは枠線と 0 基準線のどちらか一方のみを表示する。
     low, high = sorted(axis.get_view_interval())
     has_both_signs = low < 0 < high
-
-    # 棒グラフでは、marks.py が _ground に記録した、枠の線と 0 の線のうち、どちらかだけを見せる。
     ground = getattr(axis.axes, "_ground", {}).get(axis.axis_name)
     if ground:
-        edge, line = ground
-        edge.set_visible(not has_both_signs)
-        line.set_visible(has_both_signs)
+        edge_spine, zero_line = ground
+        edge_spine.set_visible(not has_both_signs)
+        zero_line.set_visible(has_both_signs)
 
-    # 同じ目盛りが別の値に使い回されるので、元の色を _plain に覚えておき、0 でなくなったら戻す。
+    # matplotlib は同じ Tick インスタンスを別の値へ再利用するため、元の色を `_plain` に保存して復元する。
     for tick in ticks:
-        plain = tick.__dict__.setdefault("_plain", tick.gridline.get_color())
-        tick.gridline.set_color(GRAYS[300] if tick.get_loc() == 0 and has_both_signs else plain)
+        original_color = tick.__dict__.setdefault("_plain", tick.gridline.get_color())
+        tick.gridline.set_color(
+            GRAYS[300] if tick.get_loc() == 0 and has_both_signs else original_color
+        )
 
 
 def _raise_name(axis: Axis, _: Any) -> None:
-    """縦の軸の名前を、軸の上に横書きで置く。首を傾けずに読め、軸の左に幅を取らない。
+    """縦軸ラベルを軸の上端へ横書きで再配置する。
 
-    左の軸では目盛りの数字の左端に、右の軸では数字の右端に、カラーバーでは帯の左端にそろえる。書き手が
-    回転させた名前は、動かさない。
+    左軸では目盛り数値の左端、右軸では右端、カラーバーでは帯の左端に横位置をそろえる。
+    ラベルが空または利用者により回転が指定されている場合は位置を変更しない。
     """
-    name, ax = axis.label, axis.axes
-    if not name.get_text() or name.get_rotation():
+    label_text, ax = axis.label, axis.axes
+    if not label_text.get_text() or label_text.get_rotation():
         return
 
-    # matplotlib が決めた横の位置は、数字の端から labelpad だけ外側にあるので、その分を戻す。
-    unit = ax.get_figure(root=True).dpi / 72
-    x = name.get_position()[0]
+    # matplotlib が配置した x 座標は目盛り数値の端から labelpad 分外側にあるため、その分を戻す。
+    px_per_pt = ax.get_figure(root=True).dpi / 72
+    label_x = label_text.get_position()[0]
     if axis.label_position == "left":
-        numbers = any(tick.label1.get_visible() for tick in axis.get_major_ticks())
-        x = x + axis.labelpad * unit if numbers else ax.bbox.x0
+        has_tick_labels = any(tick.label1.get_visible() for tick in axis.get_major_ticks())
+        label_x = label_x + axis.labelpad * px_per_pt if has_tick_labels else ax.bbox.x0
     elif hasattr(ax, "_colorbar"):
-        x = ax.bbox.x0
+        label_x = ax.bbox.x0
     else:
-        x -= axis.labelpad * unit
-        name.set_horizontalalignment("right")
-    name.set_verticalalignment("baseline")
-    # 横の位置は画素、縦の位置は枠の高さに対する割合で指定する。
-    name.set_position((x, 1 + 14 * unit / ax.bbox.height))
+        label_x -= axis.labelpad * px_per_pt
+        label_text.set_horizontalalignment("right")
+    label_text.set_verticalalignment("baseline")
+    # x は表示座標 (画素)、y は軸枠高さに対する比率で指定し、枠上端から 14bp 上へ配置する。
+    label_text.set_position((label_x, 1 + 14 * px_per_pt / ax.bbox.height))
 
 
 def _reserve_name(axis: Axis, box: Bbox | None) -> Bbox | None:
-    """軸の上に置いた名前の分も、余白を取る。box は、matplotlib が求めた軸の範囲。"""
-    name = axis.label
-    shown = name.get_text() and name.get_visible() and axis.get_visible()
-    if not shown or name.get_rotation():
+    """軸の上端へ移動した縦軸ラベルの描画範囲を含めた `Bbox` を返す。
+
+    `box` は matplotlib が計算した軸のタイト境界である。ラベルが非表示・空・回転済みの場合は
+    `box` をそのまま返す。
+    """
+    label_text = axis.label
+    if (
+        not (label_text.get_text() and label_text.get_visible() and axis.get_visible())
+        or label_text.get_rotation()
+    ):
         return box
-    return Bbox.union([part for part in (box, name.get_window_extent()) if part])
+    return Bbox.union([part for part in (box, label_text.get_window_extent()) if part])
 
 
 def _raise_title(ax: Axes, _: Any) -> None:
-    """題名を、縦の軸の名前や凡例より上に置く。横に並んだグラフの題名は、高さをそろえる。
+    """グラフタイトルを横書きの縦軸ラベルや上側凡例より上へ持ち上げ、横並びグラフ間で高さをそろえる。
 
-    書き手が高さを指定した題名は、動かさない。
+    タイトルが空の場合、または利用者が `y` を明示指定して自動配置が無効化されている場合は変更しない。
     """
     titles = [title for title in (ax.title, ax._left_title, ax._right_title) if title.get_text()]
     if not titles or ax._autotitlepos is False:
         return
 
-    # 上端のそろったグラフを、横に並んだグラフとみなす。1 つでも、上に横書きの軸の名前か凡例があれば、
-    # 題名をそろえて上げる。
-    row = [other for other in ax.get_figure().axes if abs(other.bbox.y1 - ax.bbox.y1) < 1]
-    names = [other.yaxis.label for other in row]
-    legends = [(other.get_legend(), other.bbox.y1) for other in row]
-    has_name = any(name.get_text() and not name.get_rotation() for name in names)
-    has_legend = any(legend and legend.get_window_extent().y0 > top for legend, top in legends)
-    if has_name or has_legend:
-        raised = 20 * ax.get_figure(root=True).dpi / 72 / ax.bbox.height
+    # 上端の y 座標差が 1px 未満の軸群を横並びの同じ段とみなし、いずれかに縦軸ラベルか上側凡例が
+    # あれば、段全体のタイトルを一律 20bp 引き上げて高さをそろえる。
+    row_axes = [other for other in ax.get_figure().axes if abs(other.bbox.y1 - ax.bbox.y1) < 1]
+    has_horizontal_ylabel = any(
+        other.yaxis.label.get_text() and not other.yaxis.label.get_rotation() for other in row_axes
+    )
+    has_top_legend = any(
+        (legend := other.get_legend()) is not None and legend.get_window_extent().y0 > other.bbox.y1
+        for other in row_axes
+    )
+    if has_horizontal_ylabel or has_top_legend:
+        # タイトルの y 座標は軸枠高さに対する比率のため、20bp を画素換算して軸高さで割る。
+        offset_y = 20 * ax.get_figure(root=True).dpi / 72 / ax.bbox.height
         for title in titles:
             x, y = title.get_position()
-            title.set_position((x, y + raised))
+            title.set_position((x, y + offset_y))
 
 
 def _round_end(original: Callable[..., Any]) -> Callable[..., Any]:
-    """範囲の片側だけを ylim=0 のように決めたら、もう片側は、データが収まる切りのよい目盛りまでにする。
+    """`set_xlim` または `set_ylim` を包み、片端のみ指定された際にもう片端を切りのよい目盛りへ丸める。
 
-    original は set_xlim か set_ylim で、それを差し替える命令を返す。対数の軸のように _Ticks を使わない軸と、
-    まだ何も描いていない軸では、元の動きのままにする。
+    対数軸など `_Ticks` 以外の目盛り配置器を用いる軸や、データが未描画でデータ範囲が有限でない
+    軸については元の動作を変更しない。
     """
 
     @functools.wraps(original)
-    def draw(ax: Axes, low: Any = None, high: Any = None, **options: Any) -> Any:
-        """指定のない側を補って、元の命令を呼ぶ。"""
-        which = original.__name__[4]  # set_xlim なら x、set_ylim なら y
-        axis = getattr(ax, f"{which}axis")
+    def wrapper(ax: Axes, low: Any = None, high: Any = None, **options: Any) -> Any:
+        """未指定の片端をデータの端から求めた切りのよい目盛り値で補い、元のメソッドを呼び出す。"""
+        # 関数名 `set_xlim` / `set_ylim` の 5 文字目から対象軸 ("x" または "y") を判別する。
+        axis_name = original.__name__[4]
+        axis = getattr(ax, f"{axis_name}axis")
 
-        # 範囲は、2 つの値、(下限, 上限) の組、left や top のような端の名前の、どれでも指定できる。
-        ends = {"x": ("left", "right"), "y": ("bottom", "top")}[which]
-        given = [options.pop(end, value) for end, value in zip(ends, (low, high))]
-        if np.iterable(given[0]):
-            given = [*given[0]]
+        # 位置引数 2 つ、タプル 1 つ、またはキーワード引数 (left/right, bottom/top) を統一形式へ展開する。
+        limit_keys = {"x": ("left", "right"), "y": ("bottom", "top")}[axis_name]
+        limits = [options.pop(key, value) for key, value in zip(limit_keys, (low, high))]
+        if np.iterable(limits[0]):
+            limits = [*limits[0]]
 
-        # 指定のない側を、データの端で仮に補って目盛りを求め、その端の目盛りに置き換える。
-        locator, data = axis.get_major_locator(), getattr(ax.dataLim, f"interval{which}")
-        one_side = given.count(None) == 1 and axis._get_autoscale_on()
-        if one_side and isinstance(locator, _Ticks) and np.isfinite(data).all():
-            missing = given.index(None)
-            given[missing] = data[missing]
-            ticks = locator._raw_ticks(*given)
-            given[missing] = (ticks[0], ticks[-1])[missing]
-        return original(ax, *given, **options)
+        # 片側のみ指定されており自動スケーリング有効かつ `_Ticks` 使用中なら、欠けた側を仮にデータ端で
+        # 埋めて目盛り候補を計算し、その外側端の目盛り値を採用する。
+        locator = axis.get_major_locator()
+        data_interval = getattr(ax.dataLim, f"interval{axis_name}")
+        is_one_sided = limits.count(None) == 1 and axis._get_autoscale_on()
+        if is_one_sided and isinstance(locator, _Ticks) and np.isfinite(data_interval).all():
+            missing_index = limits.index(None)
+            limits[missing_index] = data_interval[missing_index]
+            ticks = locator._raw_ticks(*limits)
+            limits[missing_index] = (ticks[0], ticks[-1])[missing_index]
+        return original(ax, *limits, **options)
 
-    return draw
+    return wrapper
 
 
 def _share_axes(_: Any, panels: Any) -> None:
-    """目盛りをそろえて並べたグラフでは、軸の線も、左端と下端のグラフにだけ引く。"""
-    # それ以外のグラフでは、matplotlib が目盛りの数字を隠しているので、それを目印にする。
+    """軸を共有して並べたサブプロット群で、目盛り数値が省略された内側パネルの軸線と目盛り線を非表示にする。"""
+    # matplotlib が非表示にした目盛りラベル設定 (`labelleft` / `labelbottom`) を内側パネルの目印とする。
     for ax in np.ravel(panels):
-        for axis, side, shown in (
+        for axis, spine_name, label_flag in (
             (ax.yaxis, "left", "labelleft"),
             (ax.xaxis, "bottom", "labelbottom"),
         ):
-            if not axis.get_tick_params().get(shown, True):
-                ax.spines[side].set_visible(False)
+            if not axis.get_tick_params().get(label_flag, True):
+                ax.spines[spine_name].set_visible(False)
                 axis.set_tick_params(which="both", length=0)
 
 
+# Axes・Axis・GridSpecBase の各メソッドへ figstyle の軸配置ロジックを組み込む。
 customize(Axes, "__init__", after=_detach_axes)
 customize(Axis, "_update_ticks", after=_mark_zero)
-# 書き手が rotation を指定した名前は、matplotlib の元の位置に置く。
+# 縦軸ラベルは既定で横書き (rotation=0) として上端に配置し、利用者が回転を指定した場合のみ従来位置へ戻す。
 customize(
     Axes,
     "set_ylabel",

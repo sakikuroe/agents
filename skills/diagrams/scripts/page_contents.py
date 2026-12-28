@@ -1,7 +1,7 @@
-"""PDF のページから、文字のまとまりと図形を、PDFium (pypdfium2) で読み出す。layout_check.py が使う。
+"""PDF ページからテキストスパンとベクトル図形を PDFium (pypdfium2) で抽出するモジュール。
 
-座標はページの左上が原点で、右と下が正。単位は 1/72 インチ。PDF の中では左下が原点なので、ページの高さから
-引いて直す。
+`layout_check.py` から使用される。座標系はページ左上を原点、右と下を正方向とし、長さの単位は
+1/72 インチ (1bp) で統一する。PDF 内部の左下原点座標は、ページ高さから y 座標を引いて変換する。
 """
 
 import ctypes
@@ -16,57 +16,72 @@ import pypdfium2.raw as fpdf
 
 @dataclass(frozen=True)
 class Point:
-    """ページ上の点。ベクトルとしても使う。"""
+    """ページ上の 2 次元座標、または 2 次元ベクトル (単位は 1/72 インチ)。"""
 
+    # ページ左端からの水平座標 (右方向が正)。
     x: float
+    # ページ上端からの垂直座標 (下方向が正)。
     y: float
 
     def __add__(self, other: "Point") -> "Point":
+        """2 つの点またはベクトルの成分和を返す。"""
         return Point(self.x + other.x, self.y + other.y)
 
     def __sub__(self, other: "Point") -> "Point":
+        """2 つの点またはベクトルの成分差を返す。"""
         return Point(self.x - other.x, self.y - other.y)
 
     def __mul__(self, factor: float) -> "Point":
+        """各成分を `factor` 倍した新しい `Point` を返す。"""
         return Point(self.x * factor, self.y * factor)
 
     def __truediv__(self, divisor: float) -> "Point":
+        """各成分を `divisor` で割った新しい `Point` を返す。"""
         return Point(self.x / divisor, self.y / divisor)
 
     def __abs__(self) -> float:
+        """原点からのユークリッド距離 (ベクトルの長さ) を返す。"""
         return math.hypot(self.x, self.y)
 
 
 @dataclass(frozen=True)
 class Rect:
-    """辺が縦横に沿った長方形。x0, y0 が左上、x1, y1 が右下。"""
+    """ページ座標軸に平行な長方形 (単位は 1/72 インチ)。"""
 
+    # 左端の x 座標。
     x0: float
+    # 上端の y 座標。
     y0: float
+    # 右端の x 座標。
     x1: float
+    # 下端の y 座標。
     y1: float
 
     @property
     def width(self) -> float:
+        """長方形の幅を返す。退化または反転している場合は 0 を返す。"""
         return max(self.x1 - self.x0, 0)
 
     @property
     def height(self) -> float:
+        """長方形の高さを返す。退化または反転している場合は 0 を返す。"""
         return max(self.y1 - self.y0, 0)
 
     @property
     def center(self) -> Point:
+        """長方形の中心座標を返す。"""
         return Point((self.x0 + self.x1) / 2, (self.y0 + self.y1) / 2)
 
     def widen(self, by: float) -> "Rect":
-        """四方に by だけ広げた長方形。by が負なら狭める。"""
+        """四方の辺をそれぞれ `by` だけ外側へ広げた新しい `Rect` を返す。`by` が負なら縮小する。"""
         return Rect(self.x0 - by, self.y0 - by, self.x1 + by, self.y1 + by)
 
     def is_empty(self) -> bool:
+        """幅または高さが 0 以下で面積を持たないかを返す。"""
         return self.x0 >= self.x1 or self.y0 >= self.y1
 
     def intersects(self, other: "Rect") -> bool:
-        """内側どうしが重なるか。辺が触れているだけなら重ならない。"""
+        """`other` と内部領域が重なるかを返す。辺のみが接する場合は False とする。"""
         return (
             not self.is_empty()
             and not other.is_empty()
@@ -75,7 +90,11 @@ class Rect:
         )
 
     def contains(self, other: "Rect | Point") -> bool:
-        """other が丸ごと入っているか。点は、右と下の辺の上にあれば入らない。"""
+        """`other` がこの長方形内に完全に含まれるかを返す。
+
+        `other` が `Point` の場合は半開区間 `[x0, x1) × [y0, y1)` で判定し、右辺・下辺上は False とする。
+        `other` が `Rect` の場合は境界一致も含めて True とする。
+        """
         if isinstance(other, Point):
             return self.x0 <= other.x < self.x1 and self.y0 <= other.y < self.y1
         return (
@@ -87,75 +106,89 @@ class Rect:
 
 
 class Span(NamedTuple):
-    """同じ行で、同じ書体、大きさ、色が続く字のまとまり。
+    """同一行で書体・文字サイズ・色が連続する文字列のまとまり。"""
 
-    origin は最初の字の基準線上の点。left と right は、字の送り幅でとった左右の端。
-    """
-
+    # スパンに含まれる文字列。
     text: str
+    # PDF フォント名。
     font: str
+    # 文字サイズ (単位は 1/72 インチ)。
     size: float
+    # 先頭文字のベースライン原点座標。
     origin: Point
+    # 送り幅基準の左端 x 座標。
     left: float
+    # 送り幅基準の右端 x 座標。
     right: float
 
 
 class Drawing(NamedTuple):
-    """塗りか線を描くパス 1 つ。
+    """塗りまたは線を描画する PDF パスオブジェクト 1 件。"""
 
-    kind は、塗りだけなら "f"、線だけなら "s"、両方なら "fs"。items は形をなす部品で、("l", 始点, 終点) の
-    線分か、("c", 始点, 制御点, 制御点, 終点) の 3 次ベジェ曲線。閉じたパスは、始点に戻る線分で閉じてある。
-    rect は、部品の点 (曲線の制御点を含む) をすべて囲む長方形。fill と color は 0 から 1 の RGB、fill_opacity は
-    塗りの不透明度 (0 から 1)、width は線の太さで、塗りか線のないほうは None。
-    """
-
+    # 描画種別。塗りのみ `"f"`、線のみ `"s"`、両方 `"fs"`。
     kind: str
+    # パスを構成する要素列。線分 `("l", 始点, 終点)` または 3 次ベジェ曲線 `("c", p0, p1, p2, p3)`。
+    # 閉じたパスでは始点へ戻る線分を明示的に追加している。
     items: list[tuple]
+    # 全要素の端点と制御点を包含する外接長方形。
     rect: Rect
+    # 塗り色 (0〜1 の RGB タプル)。塗りがない場合は None。
     fill: tuple[float, float, float] | None
+    # 塗りの不透明度 (0〜1)。塗りがない場合は None。
     fill_opacity: float | None
+    # 線色 (0〜1 の RGB タプル)。線がない場合は None。
     color: tuple[float, float, float] | None
+    # 線幅 (変換行列の拡大率適用後、単位は 1/72 インチ)。線がない場合は None。
     width: float | None
 
 
-# ---- 文字 ----
+# ======== 文字の抽出 ========
 
 
 def read_spans(page: pdfium.PdfPage) -> list[Span]:
-    """ページの文字を、まとまりに分けて、PDF に書かれた順に返す。
+    """`page` 上の文字を同一書式・同一行の `Span` にまとめて PDF の記述順で返す。
 
-    書体、大きさ、色が前の字と同じで、基準線のずれと字の間が小さければ、同じまとまりに続ける。PDFium は、
-    字の間が開いている所に空白を、行の変わり目に改行を補う。空白はまとまりに含め、改行ではまとまりを閉じる。
+    直前の文字と書体・色・サイズ (差 0.01bp 未満) が一致し、ベースラインのずれが文字サイズの
+    10% 以下かつ文字間隔が文字サイズ以下であれば同一 `Span` へ連結する。PDFium が補完生成した
+    空白は直前の `Span` へ含め、改行では現在の `Span` を閉じる。文字がないページでは空リストを返す。
     """
     text_page = fpdf.FPDFText_LoadPage(page.raw)
     try:
         page_height = page.get_height()
         spans: list[Span] = []
-        color = None  # 最後のまとまりの色。Span には載せないので、ここで覚えておく
-        is_open = False  # 最後のまとまりに、字を続けられるか
-        for index, char in _read_chars(text_page):
-            if fpdf.FPDFText_IsGenerated(text_page, index):
+        # 末尾 Span の塗り色 (RGBA 0〜255)。Span 自体には保持しないため連結判定用に控えておく。
+        last_color = None
+        # 末尾 Span へ後続文字を連結できる状態かを示すフラグ。
+        is_open = False
+        for char_index, char in _read_chars(text_page):
+            # PDFium が字間や行末に自動挿入した文字は、改行で区切り、空白のみ連結中スパンへ加える。
+            if fpdf.FPDFText_IsGenerated(text_page, char_index):
                 if char in "\r\n":
                     is_open = False
                 elif is_open and char == " ":
                     spans[-1] = spans[-1]._replace(text=spans[-1].text + char)
                 continue
 
-            font, size, char_color, origin, left, right = _char_style(text_page, index, page_height)
-            last = spans[-1] if is_open else None
+            font_name, font_size, char_color, origin, left, right = _char_style(
+                text_page, char_index, page_height
+            )
+            prev_span = spans[-1] if is_open else None
+            # 同一書式・同一行で十分に近接した文字なら直前の Span を延長し、そうでなければ新規作成する。
             if (
-                last
-                and (font, char_color) == (last.font, color)
-                and abs(size - last.size) < 0.01
-                and abs(origin.y - last.origin.y) <= 0.1 * size
-                and left - last.right <= size
+                prev_span
+                and (font_name, char_color) == (prev_span.font, last_color)
+                and abs(font_size - prev_span.size) < 0.01
+                and abs(origin.y - prev_span.origin.y) <= 0.1 * font_size
+                and left - prev_span.right <= font_size
             ):
-                spans[-1] = last._replace(
-                    text=last.text + char, left=min(last.left, left), right=max(last.right, right)
+                spans[-1] = prev_span._replace(
+                    text=prev_span.text + char,
+                    left=min(prev_span.left, left),
+                    right=max(prev_span.right, right),
                 )
             else:
-                spans.append(Span(char, font, size, origin, left, right))
-                color = char_color
+                spans.append(Span(char, font_name, font_size, origin, left, right))
+                last_color = char_color
             is_open = True
         return spans
     finally:
@@ -163,123 +196,166 @@ def read_spans(page: pdfium.PdfPage) -> list[Span]:
 
 
 def _read_chars(text_page: fpdf.FPDF_TEXTPAGE) -> Iterator[tuple[int, str]]:
-    """字の番号と字を、順に返す。サロゲートの組で返された字は、1 字にまとめ、前の番号で返す。"""
-    count = fpdf.FPDFText_CountChars(text_page)
-    index = 0
-    while index < count:
-        code = fpdf.FPDFText_GetUnicode(text_page, index)
-        low = fpdf.FPDFText_GetUnicode(text_page, index + 1) if index + 1 < count else 0
-        if 0xD800 <= code < 0xDC00 and 0xDC00 <= low < 0xE000:
-            yield index, chr(0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00))
-            index += 2
+    """`text_page` から `(文字インデックス, 文字)` を順に生成する。
+
+    PDFium は UTF-16 コード単位で文字を返すため、上位・下位サロゲートの組は 1 文字へ合成して
+    上位サロゲートのインデックスで返し、孤立サロゲートは置換文字 (U+FFFD) へ置き換える。
+    """
+    char_count = fpdf.FPDFText_CountChars(text_page)
+    char_index = 0
+    while char_index < char_count:
+        code_unit = fpdf.FPDFText_GetUnicode(text_page, char_index)
+        low_surrogate = (
+            fpdf.FPDFText_GetUnicode(text_page, char_index + 1)
+            if char_index + 1 < char_count
+            else 0
+        )
+        # UTF-16 の上位サロゲート (0xD800〜0xDBFF) と下位サロゲート (0xDC00〜0xDFFF) を合成する。
+        if 0xD800 <= code_unit < 0xDC00 and 0xDC00 <= low_surrogate < 0xE000:
+            yield (
+                char_index,
+                chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_surrogate - 0xDC00)),
+            )
+            char_index += 2
         else:
-            yield index, chr(code) if not 0xD800 <= code < 0xE000 else "\N{REPLACEMENT CHARACTER}"
-            index += 1
+            yield (
+                char_index,
+                chr(code_unit) if not 0xD800 <= code_unit < 0xE000 else "\N{REPLACEMENT CHARACTER}",
+            )
+            char_index += 1
 
 
 def _char_style(
     text_page: fpdf.FPDF_TEXTPAGE, index: int, page_height: float
 ) -> tuple[str, float, tuple[int, ...], Point, float, float]:
-    """index 番目の字の、書体の名前、大きさ、色、基準線上の点、送り幅でとった左右の端。"""
-    name = ctypes.create_string_buffer(256)
-    fpdf.FPDFText_GetFontInfo(text_page, index, name, len(name), None)
-    size = fpdf.FPDFText_GetFontSize(text_page, index)
+    """`index` 番目の文字の `(フォント名, サイズ, RGBA, ベースライン原点, 左端 x, 右端 x)` を返す。
+
+    色が取得できない場合は不透明な黒 `(0, 0, 0, 255)` として扱う。
+    """
+    font_name_buf = ctypes.create_string_buffer(256)
+    fpdf.FPDFText_GetFontInfo(text_page, index, font_name_buf, len(font_name_buf), None)
+    font_size = fpdf.FPDFText_GetFontSize(text_page, index)
     color = _rgba(fpdf.FPDFText_GetFillColor, text_page, index) or (0, 0, 0, 255)
-    x, y = ctypes.c_double(), ctypes.c_double()
-    fpdf.FPDFText_GetCharOrigin(text_page, index, ctypes.byref(x), ctypes.byref(y))
-    box = fpdf.FS_RECTF()
-    fpdf.FPDFText_GetLooseCharBox(text_page, index, ctypes.byref(box))
-    origin = Point(x.value, page_height - y.value)
-    return name.value.decode(errors="replace"), size, color, origin, box.left, box.right
+    origin_x, origin_y = ctypes.c_double(), ctypes.c_double()
+    fpdf.FPDFText_GetCharOrigin(text_page, index, ctypes.byref(origin_x), ctypes.byref(origin_y))
+    char_box = fpdf.FS_RECTF()
+    fpdf.FPDFText_GetLooseCharBox(text_page, index, ctypes.byref(char_box))
+    # PDF の左下原点 y をページ高さから引き、左上原点へ変換する。
+    origin = Point(origin_x.value, page_height - origin_y.value)
+    return (
+        font_name_buf.value.decode(errors="replace"),
+        font_size,
+        color,
+        origin,
+        char_box.left,
+        char_box.right,
+    )
 
 
-def _rgba(get: Callable[..., int], *args: object) -> tuple[int, ...] | None:
-    """PDFium の関数 get で色を読み、0 から 255 の (R, G, B, 不透明度) を返す。読めなければ None。"""
+def _rgba(getter: Callable[..., int], *args: object) -> tuple[int, ...] | None:
+    """PDFium の色取得関数 `getter` を呼び出し、0〜255 の `(R, G, B, A)` タプルを返す。失敗時は None。"""
     channels = [ctypes.c_uint() for _ in range(4)]
-    if not get(*args, *map(ctypes.byref, channels)):
+    if not getter(*args, *map(ctypes.byref, channels)):
         return None
     return tuple(channel.value for channel in channels)
 
 
-# ---- 図形 ----
+# ======== 図形の抽出 ========
 
 
 def read_drawings(page: pdfium.PdfPage) -> list[Drawing]:
-    """ページのパスのうち、塗りか線のあるものを、描かれる順に返す。フォームの中のパスも読む。"""
+    """`page` 上のパスオブジェクトのうち塗りまたは線を持つものを描画順の `Drawing` リストで返す。
+
+    Form XObject の内部に入れ子になったパスも展開し、外側の変換行列を合成してページ座標へ直す。
+    """
     drawings = []
-    for path in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
-        # フォームの中の座標は、外側のフォームの行列を順に掛けると、ページの座標になる。
-        matrix = path.get_matrix()
-        form = path.container
-        while form:
-            matrix = matrix.multiply(form.get_matrix())
-            form = form.container
-        if drawing := _read_path(path, matrix, page.get_height()):
+    for path_obj in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
+        # フォーム内のパス座標をページ座標へ写すため、内側から外側へ変換行列を順に掛け合わせる。
+        matrix = path_obj.get_matrix()
+        parent_form = path_obj.container
+        while parent_form:
+            matrix = matrix.multiply(parent_form.get_matrix())
+            parent_form = parent_form.container
+        if drawing := _read_path(path_obj, matrix, page.get_height()):
             drawings.append(drawing)
     return drawings
 
 
 def _read_path(
-    path: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
+    path_obj: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
 ) -> Drawing | None:
-    """パス 1 つを読む。塗りも線もなければ None を返す。色が読めなければ黒とする。"""
-    fill_mode, stroked = ctypes.c_int(), fpdf.FPDF_BOOL()
-    fpdf.FPDFPath_GetDrawMode(path, ctypes.byref(fill_mode), ctypes.byref(stroked))
-    filled = fill_mode.value != fpdf.FPDF_FILLMODE_NONE
-    items = _path_items(path, matrix, page_height)
-    if not (filled or stroked.value) or not items:
+    """パスオブジェクト 1 件を読み取って `Drawing` を返す。塗りも線もないか要素が空なら None を返す。"""
+    # 描画モードとパス構成要素を取得し、可視の描画がないパスを早期除外する。
+    fill_mode, is_stroked = ctypes.c_int(), fpdf.FPDF_BOOL()
+    fpdf.FPDFPath_GetDrawMode(path_obj, ctypes.byref(fill_mode), ctypes.byref(is_stroked))
+    is_filled = fill_mode.value != fpdf.FPDF_FILLMODE_NONE
+    items = _path_items(path_obj, matrix, page_height)
+    if not (is_filled or is_stroked.value) or not items:
         return None
 
-    fill = fill_opacity = color = width = None
-    if filled:
-        *rgb, alpha = _rgba(fpdf.FPDFPageObj_GetFillColor, path) or (0, 0, 0, 255)
-        fill, fill_opacity = tuple(value / 255 for value in rgb), alpha / 255
-    if stroked.value:
-        *rgb, _ = _rgba(fpdf.FPDFPageObj_GetStrokeColor, path) or (0, 0, 0, 255)
-        color = tuple(value / 255 for value in rgb)
-        stroke_width = ctypes.c_float()
-        fpdf.FPDFPageObj_GetStrokeWidth(path, ctypes.byref(stroke_width))
-        # 行列が図形を拡大していれば、線の太さも同じ割合で太くなる。
+    # 塗り色・線色・線幅を読み取る。色が取得できない場合は PDF 既定の黒を用いる。
+    fill_rgb = fill_opacity = stroke_rgb = stroke_width = None
+    if is_filled:
+        *rgb, alpha = _rgba(fpdf.FPDFPageObj_GetFillColor, path_obj) or (0, 0, 0, 255)
+        fill_rgb, fill_opacity = tuple(value / 255 for value in rgb), alpha / 255
+    if is_stroked.value:
+        *rgb, _ = _rgba(fpdf.FPDFPageObj_GetStrokeColor, path_obj) or (0, 0, 0, 255)
+        stroke_rgb = tuple(value / 255 for value in rgb)
+        raw_width = ctypes.c_float()
+        fpdf.FPDFPageObj_GetStrokeWidth(path_obj, ctypes.byref(raw_width))
+        # アフィン変換行列の線形部分の行列式絶対値 |ad - bc| の平方根を長さの拡大率として線幅へ掛ける。
         a, b, c, d, _, _ = matrix.get()
-        width = stroke_width.value * math.sqrt(abs(a * d - b * c))
+        stroke_width = raw_width.value * math.sqrt(abs(a * d - b * c))
 
-    kind = ("f" if filled else "") + ("s" if stroked.value else "")
-    points = [point for item in items for point in item[1:]]
-    xs, ys = [point.x for point in points], [point.y for point in points]
-    rect = Rect(min(xs), min(ys), max(xs), max(ys))
-    return Drawing(kind, items, rect, fill, fill_opacity, color, width)
+    # 全頂点・制御点の外接長方形を算出して Drawing として返す。
+    kind = ("f" if is_filled else "") + ("s" if is_stroked.value else "")
+    vertices = [point for item in items for point in item[1:]]
+    xs, ys = [point.x for point in vertices], [point.y for point in vertices]
+    return Drawing(
+        kind,
+        items,
+        Rect(min(xs), min(ys), max(xs), max(ys)),
+        fill_rgb,
+        fill_opacity,
+        stroke_rgb,
+        stroke_width,
+    )
 
 
 def _path_items(
-    path: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
+    path_obj: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
 ) -> list[tuple]:
-    """パスを、線分と曲線の部品の並びにする。閉じる印のある所では、始点に戻る線分を足す。"""
+    """`path_obj` のセグメント列をページ座標系の線分・3 次ベジェ曲線タプルのリストへ変換して返す。
+
+    閉じフラグが立っているセグメントでは、現在位置とサブパス始点が 1e-6bp 超離れていれば
+    始点へ戻る線分を追加する。
+    """
     items: list[tuple] = []
-    start = last = Point(0, 0)
-    controls: list[Point] = []
-    for index in range(fpdf.FPDFPath_CountSegments(path)):
-        segment = fpdf.FPDFPath_GetPathSegment(path, index)
-        x, y = ctypes.c_float(), ctypes.c_float()
-        fpdf.FPDFPathSegment_GetPoint(segment, ctypes.byref(x), ctypes.byref(y))
-        # 行列で移してから、左上が原点の座標に直す。
-        page_x, page_y = matrix.on_point(x.value, y.value)
+    subpath_start = current_point = Point(0, 0)
+    bezier_points: list[Point] = []
+    for segment_index in range(fpdf.FPDFPath_CountSegments(path_obj)):
+        segment = fpdf.FPDFPath_GetPathSegment(path_obj, segment_index)
+        raw_x, raw_y = ctypes.c_float(), ctypes.c_float()
+        fpdf.FPDFPathSegment_GetPoint(segment, ctypes.byref(raw_x), ctypes.byref(raw_y))
+        # 変換行列でページ座標へ写した後、y 軸を反転して左上原点へそろえる。
+        page_x, page_y = matrix.on_point(raw_x.value, raw_y.value)
         point = Point(page_x, page_height - page_y)
-        kind = fpdf.FPDFPathSegment_GetType(segment)
-        if kind == fpdf.FPDF_SEGMENT_MOVETO:
-            start = last = point
+        segment_type = fpdf.FPDFPathSegment_GetType(segment)
+        if segment_type == fpdf.FPDF_SEGMENT_MOVETO:
+            subpath_start = current_point = point
             continue
-        if kind == fpdf.FPDF_SEGMENT_BEZIERTO:
-            # 曲線は、制御点 2 つと終点の、3 つの区切りで表される。
-            controls.append(point)
-            if len(controls) < 3:
+        if segment_type == fpdf.FPDF_SEGMENT_BEZIERTO:
+            # PDFium では 3 次ベジェ曲線が制御点 2 個と終点 1 個の連続 3 セグメントとして格納される。
+            bezier_points.append(point)
+            if len(bezier_points) < 3:
                 continue
-            items.append(("c", last, *controls))
-            controls = []
+            items.append(("c", current_point, *bezier_points))
+            bezier_points = []
         else:
-            items.append(("l", last, point))
-        last = point
+            items.append(("l", current_point, point))
+        current_point = point
         if fpdf.FPDFPathSegment_GetClose(segment):
-            if abs(last - start) > 1e-6:
-                items.append(("l", last, start))
-            last = start
+            if abs(current_point - subpath_start) > 1e-6:
+                items.append(("l", current_point, subpath_start))
+            current_point = subpath_start
     return items

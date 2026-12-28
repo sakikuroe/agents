@@ -1,18 +1,22 @@
+% Scaled Dot-Product Attention の式を構成要素ごとに色分けし、各部の役割を注記で示す見本図。
 \documentclass[tikz, border=16bp]{standalone}
 \usepackage{figstyle}
 \begin{document}
 \begin{tikzpicture}
+% 数式本体を配置し、強調と引き出し線の対象となる 4 部分へ `\term` でノード名を付与する。
 \node[size=28] at (0,0) {$\displaystyle
   \operatorname{Attention}(Q, K, V) =
   \term{softmax}{\operatorname{softmax}}\left(
     \frac{\term{score}{QK^\top}}{\term{scale}{\sqrt{d_k}}}
   \right)\term{value}{V}$};
 
+% 各構成要素へ対応する色相の乗算ハイライトを重ねる。
 \node[highlight, purple-mid, fit=(softmax)] {};
 \node[highlight, blue-mid, fit=(score)] {};
 \node[highlight, amber-mid, fit=(scale)] {};
 \node[highlight, green-mid, fit=(value)] {};
 
+% 各部分から上下および左右へ引き出し線を伸ばし、同じ色相の濃い文字で役割を添える。
 \draw[guide] (score.north) -- ++(0,30bp) node[above, strong=13, blue-deep] {近さ\subtext{単語どうしの内積}};
 \draw[guide] (scale.south) -- ++(0,-30bp) node[below, strong=13, amber-deep] {調整\subtext{値が大きくなりすぎるのを防ぐ}};
 \draw[guide] (softmax.south) |- ++(-30bp,-60bp) node[left, strong=13, purple-deep] {重み\subtext{合計が 1 になるように直す}};

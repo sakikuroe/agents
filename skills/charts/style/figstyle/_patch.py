@@ -1,15 +1,17 @@
-"""matplotlib の命令に、このデザインの既定値を足す道具。
+"""matplotlib の描画メソッドへ共通デザインの既定値と後処理を追加するための内部モジュール。
 
-rcParams では決められない既定値は、命令を包んで与える。書き手が指定した値があれば、そちらを使う。
+rcParams では指定できない引数の既定値や描画後の調整を、元のメソッドを包む形で適用する。
+利用者が明示的に値を指定した引数については、その指定を優先する。
 """
 
 import functools
 from collections.abc import Callable
 from typing import Any
 
-# 同じことを指定する引数の名前の組。組のどれかの名前で指定されていたら、既定値を足さない。
-# color は塗りの色も決めるので、facecolor の組にも入れる。
-SAME_NAMES = (
+# matplotlib で同一の属性を指定する別名引数名の組。
+# いずれかの別名が利用者から渡されている場合、重複指定によるエラーや既定値の上書きを防ぐため
+# 既定値を補わない。`color` は塗りの色も兼ねるため `facecolor` の組にも含めている。
+PARAMETER_ALIASES = (
     {"linewidth", "linewidths", "lw"},
     {"linestyle", "linestyles", "ls"},
     {"edgecolor", "edgecolors", "ec"},
@@ -21,34 +23,40 @@ SAME_NAMES = (
 
 def customize(
     owner: type,
-    name: str,
+    method_name: str,
     *,
     after: Callable[[Any, Any], Any] | None = None,
     place: int | None = None,
     **defaults: Any,
 ) -> None:
-    """クラス owner の命令 name を、既定値と仕上げを足したものに差し替える。
+    """クラス `owner` のメソッド `method_name` を、既定値補完と後処理を行うラッパーへ差し替える。
 
-    defaults は、引数の名前と既定値。既定値が関数なら、書き手の指定 (辞書) を渡して値を決め、None が返れば
-    既定値を足さない。place は、最初の既定値を名前なしで渡せる位置で、self を除いて 1 から数える。after は、
-    描いた後に行う仕上げ。命令を呼ばれたオブジェクトと、命令の結果を受け取り、None 以外を返すと、命令の結果が
-    それに置き換わる。
+    副作用として `owner` の属性を書き換える。`defaults` には補完する引数名と既定値を渡す。
+    既定値が呼び出し可能オブジェクトの場合は、利用者から渡されたキーワード引数辞書を引数として
+    呼び出し、返り値が None 以外のときのみ既定値として設定する。`place` には `defaults` の
+    先頭引数を位置引数として受け取れる位置 (self を除き 1 始まり) を指定する。`after` は
+    元のメソッド実行後に `(対象インスタンス, 元の戻り値)` を受け取る後処理関数であり、None 以外を
+    返した場合はその値が最終的な戻り値となる。
     """
-    original = getattr(owner, name)
+    original = getattr(owner, method_name)
 
     @functools.wraps(original)
-    def draw(self: Any, *args: Any, **options: Any) -> Any:
-        """既定値を足して元の命令を呼び、仕上げをする。"""
-        given = list(defaults)[:1] if place and len(args) >= place else []
-        for key, value in defaults.items():
-            if key in given or any(key in names and names & options.keys() for names in SAME_NAMES):
+    def wrapper(self: Any, *args: Any, **options: Any) -> Any:
+        """既定値を補って元のメソッドを呼び出し、必要に応じて後処理を実行する。"""
+        # 位置引数または別名キーワード引数で既に指定されている項目を除き、既定値を補完する。
+        positional_keys = list(defaults)[:1] if place and len(args) >= place else []
+        for param_name, default_value in defaults.items():
+            if param_name in positional_keys or any(
+                param_name in aliases and aliases & options.keys() for aliases in PARAMETER_ALIASES
+            ):
                 continue
-            value = value(options) if callable(value) else value
-            if value is not None:
-                options.setdefault(key, value)
+            resolved_value = default_value(options) if callable(default_value) else default_value
+            if resolved_value is not None:
+                options.setdefault(param_name, resolved_value)
 
+        # 元のメソッドを実行し、後処理関数が代替値を返した場合はそちらを採用する。
         result = original(self, *args, **options)
-        changed = after(self, result) if after else None
-        return result if changed is None else changed
+        replacement = after(self, result) if after else None
+        return result if replacement is None else replacement
 
-    setattr(owner, name, draw)
+    setattr(owner, method_name, wrapper)

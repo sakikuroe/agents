@@ -1,4 +1,4 @@
-"""standard.py と同じ一覧を、business テーマで描く。"""
+"""standard.py と同一のグラフ一覧を `business` テーマで描画するスクリプト。"""
 
 import runpy
 from pathlib import Path

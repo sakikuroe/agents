@@ -1,13 +1,16 @@
-# 図を作る道具一式。apt で入れるパッケージを除いて版を固定し、いつ組み直しても図の見た目が変わらないようにする。
-# apt のパッケージは、版を指定しても、新しい版が出ると配布元から消えて入れられなくなるので、固定しない。
-# 元にする Ubuntu は、タグの中身が差し替えられるので、digest で固定する。
+# グラフを描画するための実行環境を構築する Containerfile。
+# いつ再構築しても図の仕上がりが変化しないよう、apt パッケージを除くすべての版を固定する。
+# apt パッケージは新版公開時に旧版が配布元から削除されて取得できなくなるため、版を指定しない。
+# ベースイメージの Ubuntu はタグの中身が差し替えられることがあるため、ダイジェストで固定する。
 FROM docker.io/library/ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd
 
+# apt-get 実行時に対話的な入力待ちが発生しないよう設定する。
 ENV DEBIAN_FRONTEND=noninteractive
 
-# TeX Live は、日付を固定した配布元から入れる。いつ作っても同じ版になり、図の仕上がりが変わらない。
-# 文書とソースは入れない。新しい版に替えるときは、下の日付だけを書き換える。
+# TeX Live アーカイブの基準日。版を固定して再現性を保つため、日付指定のアーカイブから取得する。
+# 新しい版へ更新する際は、この日付のみを変更する。
 ARG TEXLIVE_DATE=2026/12/18
+# 最小構成に必要なコレクションのみを導入し、イメージサイズを抑えるため文書とソースは除外する。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ca-certificates curl fontconfig perl unzip \
   && rm -rf /var/lib/apt/lists/* \
@@ -28,28 +31,30 @@ RUN apt-get update \
   && /tmp/texlive/install-tl -no-interaction -profile /tmp/texlive/figure.profile -repository "${repository}" \
   && rm -rf /tmp/texlive
 
-# 上のまとまりに含まれないパッケージ。図に必要なものが増えたら、ここに足す。
-# haranoaji は、図では使わないが、luatexja が起動時に読み込む。
+# 上記のコレクションに含まれない追加パッケージを導入する。必要なパッケージが増えた場合はここへ追記する。
+# haranoaji は図の組版には直接使用しないが、luatexja が起動時に既定の和文フォントとして読み込むため必須である。
 RUN /usr/local/texlive/bin/*/tlmgr install haranoaji latexmk lete-sans-math luatexja \
   && /usr/local/texlive/bin/*/tlmgr path add
 
-# 数式に使う Noto Sans Math を入れる。zip には同じ字体が何通りか入っているので、1 つだけを取り出す。
+# 数式に使用する Noto Sans Math のバージョン。
 ARG NOTO_SANS_MATH_VERSION=3.000
+# 配布用の zip には複数の派生ファイルが含まれるため、hinted 版の TTF ファイル 1 点のみを取り出して配置する。
 RUN curl -fsSL -o /tmp/noto.zip \
     "https://github.com/notofonts/math/releases/download/NotoSansMath-v${NOTO_SANS_MATH_VERSION}/NotoSansMath-v${NOTO_SANS_MATH_VERSION}.zip" \
   && unzip -q -j /tmp/noto.zip NotoSansMath/hinted/ttf/NotoSansMath-Regular.ttf -d /usr/local/share/fonts/noto \
   && rm /tmp/noto.zip
 
-# Tsubura フォントの全書体を入れる。新しい版に替えるときは、下の番号だけを書き換える。
-# URL の {Sans,Mono} などは curl が展開し、全組み合わせの zip を順に取得する。
+# 本文および等幅表記に使用する Tsubura フォントのバージョン。新版へ更新する際はこの値のみを変更する。
 ARG TSUBURA_FONTS_VERSION=1.400
+# URL 中の {Sans,Mono} と {00,20,30,40,50,100} を curl に展開させ、全書体の zip を順に取得して導入する。
 RUN curl -fsSL --fail-early --create-dirs --output-dir /tmp/tsubura --remote-name-all \
     "https://github.com/sakikuroe/tsubura-fonts/releases/download/v${TSUBURA_FONTS_VERSION}/Tsubura{Sans,Mono}-R{00,20,30,40,50,100}-${TSUBURA_FONTS_VERSION}.zip" \
   && unzip -q -j -o '/tmp/tsubura/*.zip' -d /usr/local/share/fonts/tsubura \
   && fc-cache -f \
   && rm -rf /tmp/tsubura
 
-# LuaLaTeX は、初めて使うフォントの読み込みに時間がかかる。結果を先に作り、毎回の待ち時間をなくす。
+# LuaLaTeX は初回使用時にフォントキャッシュを生成するため時間がかかる。
+# 使用する書体を一度組版してキャッシュを事前に作成し、描画ごとの待ち時間を省く。
 RUN mkdir /tmp/warm && cd /tmp/warm \
   && printf '%s\n' \
     '\documentclass{article}' \
@@ -62,13 +67,15 @@ RUN mkdir /tmp/warm && cd /tmp/warm \
   && lualatex -interaction=nonstopmode -halt-on-error warm.tex \
   && rm -rf /tmp/warm
 
-# PDF を SVG にする pdftocairo (Poppler)。GPL なので、ライブラリーとして組み込まず、コマンドとして呼び出す。
+# PDF を SVG へ変換するための pdftocairo (Poppler) を導入する。
+# GPL ライセンスのためライブラリーとして組み込まず、独立した外部コマンドとして呼び出す。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends poppler-utils \
   && rm -rf /var/lib/apt/lists/*
 
-# グラフを描く Python の道具。pip install の 1 行目がグラフのプログラムで使うもので、2 行目からは、それらが使うもの。
-# グラフのプログラムで使うものが増えたら、そのライブラリーと、それが新たに使うものを、版を付けて足す。
+# グラフ描画用の Python 仮想環境を構築する。
+# pip install の 1 行目が直接使用するパッケージ、2 行目以降がそれらの推移的依存パッケージである。
+# グラフ用プログラムで必要なパッケージを追加する際は、新たな依存パッケージも含めてすべて版を固定する。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3-venv \
   && rm -rf /var/lib/apt/lists/* \

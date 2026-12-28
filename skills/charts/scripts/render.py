@@ -1,7 +1,8 @@
-"""コンテナの中で動く部分。グラフのプログラムを実行し、できた図を PDF に、目で確かめるための画像を PNG に書き出す。
+"""コンテナ内でグラフプログラムを実行し、PDF と確認用 PNG 画像を書き出すスクリプト。
 
-build.py から呼ばれる。標準出力には、できた図を 1 行に 1 つ「名前<タブ>寸法」の形で書き、続けて画像の場所を書く。
-グラフのプログラムの print と、警告やエラーは、標準エラーに書く。
+build.py からコンテナ内で呼び出される。標準出力には生成した図ごとに `"名前\\t寸法"` の行を出力し、
+続けて確認用 PNG 画像の場所を知らせる行を出力する。グラフプログラム自身の標準出力、配置チェックの警告、
+およびエラーメッセージはすべて標準エラー出力へ送る。
 """
 
 import argparse
@@ -17,7 +18,7 @@ import tempfile
 import traceback
 from pathlib import Path
 
-import figstyle  # noqa: F401  # 読み込むだけで、既定の見た目が変わる
+import figstyle  # noqa: F401  # 読み込むだけで matplotlib の既定デザインを適用する
 import matplotlib.pyplot as plt
 import pypdfium2 as pdfium
 from layout_check import find_layout_problems
@@ -25,15 +26,29 @@ from matplotlib.backends.backend_pgf import LatexError, LatexManager, _get_pream
 from matplotlib.figure import Figure
 from preview import write_previews
 
+# このスキルのルートディレクトリー。scripts/ の 1 つ上の階層に位置する。
 SKILL_DIR = Path(__file__).resolve().parent.parent
-# エラーの表示から除く場所。スキル自身のコード、ライブラリ、Python 本体の行は、直す手がかりにならない。
-HIDDEN = (f"{SKILL_DIR / 'scripts'}/", f"{SKILL_DIR / 'style'}/", "/opt", "/usr", "<")
-# 一覧に添える名前の書体。図と同じ書体を、コンテナに入れてある。
+# トレースバック表示から除外するファイルパスの接頭辞。
+# スキル内部コード、コンテナ内の Python 環境 (/opt)、システム領域 (/usr)、仮想ファイル名 ("<") を
+# 除き、利用者が修正すべき箇所のみを表示する。
+HIDDEN_TRACEBACK_PREFIXES = (
+    f"{SKILL_DIR / 'scripts'}/",
+    f"{SKILL_DIR / 'style'}/",
+    "/opt",
+    "/usr",
+    "<",
+)
+# 一覧シートの見出しに使用するフォントのパス。Containerfile で図の本文と同じ書体を配置している。
 HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
 def main() -> None:
-    """グラフのプログラムを実行し、できた図を PDF に、確認用の画像を PNG に書き出す。"""
+    """引数を解析し、グラフの実行・組版・配置検査・PDF/SVG/PNG の書き出しを行う。
+
+    図が 1 つも生成されなかった場合や、プログラム実行・LaTeX 組版で例外が発生した場合は、
+    利用者が原因を特定できるメッセージを表示して非 0 で終了する。
+    """
+    # build.py から渡された引数を解析し、中間出力用の build/ ディレクトリーを初期化する。
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
     parser.add_argument("folder", type=Path)
@@ -41,104 +56,135 @@ def main() -> None:
     parser.add_argument("--svg", action="store_true")
     args = parser.parse_args()
 
-    out_dir = args.folder / "build"
-    shutil.rmtree(out_dir, ignore_errors=True)
-    out_dir.mkdir()
+    build_dir = args.folder / "build"
+    # 初回実行時は build_dir が存在しないため、削除時の不在エラーは無視する。
+    shutil.rmtree(build_dir, ignore_errors=True)
+    build_dir.mkdir()
 
-    # 失敗の原因はグラフのプログラムにあるので、どの例外も、直すべき場所が分かる形にして表示する。
+    # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
+    # ここで発生する例外は利用者のプログラムに起因するため、すべて捕捉して整形表示する。
     try:
         figures = run_program(args.source)
         if not figures:
             sys.exit("error: the script made no figure")
-        book = typeset(figures, out_dir)
-        problems = [find_layout_problems(figure) for figure in figures]
+        combined_pdf = typeset(figures, build_dir)
+        figure_problems = [find_layout_problems(figure) for figure in figures]
     except Exception as error:  # noqa: BLE001
         sys.exit(describe_error(error))
 
-    # 図が 2 つ以上なら、プログラムの名前に、図に付けた名前か、1 から数えた番号を付ける。
-    stems = [args.source.stem]
+    # 図が複数ある場合はソース名の末尾に図のラベルまたは 1 始まりの連番を付与する。
+    figure_stems = [args.source.stem]
     if len(figures) > 1:
-        stems = [
-            f"{args.source.stem}-{figure.get_label() or number}"
-            for number, figure in enumerate(figures, 1)
+        figure_stems = [
+            f"{args.source.stem}-{figure.get_label() or figure_number}"
+            for figure_number, figure in enumerate(figures, 1)
         ]
-    with pdfium.PdfDocument(book) as document:
-        for number, (stem, warnings) in enumerate(zip(stems, problems, strict=True)):
-            # 1 ページだけの PDF に分ける。名前に「.」が入ることもあるので、with_suffix は使わない。
-            pdf = out_dir / f"{stem}.pdf"
-            with pdfium.PdfDocument.new() as single:
-                single.import_pages(document, [number])
-                single.save(pdf)
-            if args.svg:
-                subprocess.run(["pdftocairo", "-svg", pdf, out_dir / f"{stem}.svg"], check=True)
 
-            width, height = (side / 72 * 25.4 for side in document[number].get_size())
-            print(f"{stem}\t{width:.0f} x {height:.0f} mm")
+    # まとめた PDF を 1 図 1 ファイルへ分割して寸法と警告を出力し、最後に確認用 PNG を生成する。
+    with pdfium.PdfDocument(combined_pdf) as document:
+        for page_index, (stem, warnings) in enumerate(
+            zip(figure_stems, figure_problems, strict=True)
+        ):
+            # 図のラベルに "." が含まれる場合でも拡張子が欠けないよう with_suffix は使わない。
+            pdf_path = build_dir / f"{stem}.pdf"
+            with pdfium.PdfDocument.new() as single_pdf:
+                single_pdf.import_pages(document, [page_index])
+                single_pdf.save(pdf_path)
+            if args.svg:
+                subprocess.run(
+                    ["pdftocairo", "-svg", pdf_path, build_dir / f"{stem}.svg"], check=True
+                )
+
+            # PDF の寸法はポイント単位 (1/72 インチ) のため、25.4 / 72 を掛けてミリメートルへ換算する。
+            width_mm, height_mm = (side / 72 * 25.4 for side in document[page_index].get_size())
+            print(f"{stem}\t{width_mm:.0f} x {height_mm:.0f} mm")
             for warning in warnings:
                 print(f"warning: {stem}: {warning}", file=sys.stderr)
-        previews = write_previews(document, stems, args.folder, scale=args.scale, font=HEADING_FONT)
-        print(*previews, sep="\n")
+        print(
+            *write_previews(
+                document, figure_stems, args.folder, scale=args.scale, font=HEADING_FONT
+            ),
+            sep="\n",
+        )
 
 
-def run_program(source: Path) -> list[Figure]:
-    """グラフのプログラムを実行し、作られた図を番号の順に返す。図がなければ、空のリストを返す。
+def run_program(source_path: Path) -> list[Figure]:
+    """`source_path` のグラフプログラムを実行し、生成された Figure を番号順のリストで返す。
 
-    プログラムが同じ場所のほかの .py を読み込めるように、sys.path を書き換える。matplotlib の一部も差し替える。
-    プログラムが sys.exit で終わっても、0 か None で終わったなら図を集め、ほかの値ならエラーを表示して終了する。
+    図が 1 つも作成されなかった場合は空リストを返す。副作用として、同一ディレクトリーの補助モジュールを
+    読み込めるよう `sys.path` の先頭に `source_path.parent` を追加し、高速化のため
+    `LatexManager.__init__` を `start_manager` に差し替え、プログラムの標準出力を標準エラー出力へ
+    切り替える。プログラムが `sys.exit(0)` または `sys.exit()` で終了した場合は正常終了とみなして
+    図を回収し、それ以外の終了コードの場合はエラーを表示して終了する。
     """
-    sys.path.insert(0, str(source.parent))
+    sys.path.insert(0, str(source_path.parent))
     LatexManager.__init__ = start_manager
     with contextlib.redirect_stdout(sys.stderr):
         try:
-            runpy.run_path(str(source), run_name="__main__")
-        except SystemExit as end:
-            # sys.exit(main()) で終わるプログラムもあるので、正常に終わったときは、そのまま図を集める。
-            if end.code not in (0, None):
-                sys.exit(f"error: the script stopped with sys.exit({end.code!r})")
-    return [plt.figure(number) for number in plt.get_fignums()]
+            runpy.run_path(str(source_path), run_name="__main__")
+        except SystemExit as exit_exc:
+            # `sys.exit(main())` で終了する一般的なスクリプトでは 0 または None を正常終了とみなす。
+            if exit_exc.code not in (0, None):
+                sys.exit(f"error: the script stopped with sys.exit({exit_exc.code!r})")
+    return [plt.figure(figure_number) for figure_number in plt.get_fignums()]
 
 
 def start_manager(self: LatexManager) -> None:
-    """文字の寸法を測る LaTeX の準備。
+    """matplotlib の文字寸法計測用 `LatexManager` を初期化する代替メソッド。
 
-    matplotlib の元の処理から、起動できるかを試すだけの 1 回を省いて速くする。それ以外は、元の処理と同じ。
+    matplotlib 標準の `__init__` から LuaLaTeX の起動確認のみを行う初回呼び出しを省いて高速化する。
+    一時ディレクトリーの作成とメトリクス取得のキャッシュ設定は標準実装と同一である。
     """
     self._tmpdir = tempfile.TemporaryDirectory()
     self.tmpdir = self._tmpdir.name
-    self.latex = None  # 初めて寸法を測るときに起動される
+    # LuaLaTeX プロセスは初めて文字の寸法を計測する時点で遅延起動させる。
+    self.latex = None
     self._get_box_metrics = functools.lru_cache(self._get_box_metrics)
 
 
-def typeset(figures: list[Figure], folder: Path) -> Path:
-    """全部の図を、1 図 1 ページの PDF にまとめて folder に書き出し、その場所を返す。
+def typeset(figures: list[Figure], build_dir: Path) -> Path:
+    """`figures` の全図を 1 図 1 ページの単一 PDF にまとめて `build_dir` へ出力し、そのパスを返す。
 
-    LaTeX の起動が 1 回で済むので、別々に組むより速い。書体にない文字があれば、警告を表示して続ける。
-    LaTeX が失敗したら、エラーを表示して終了する。
+    LaTeX の起動を 1 回に集約して処理時間を短縮する。フォントに存在しない文字が検出された場合は
+    警告を標準エラー出力へ表示して処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出した
+    エラー内容を表示して終了する。
     """
-    # ページの大きさは、図ごとに変える。\hoffset と \voffset は、TeX が左と上に空ける 1 インチを打ち消す。
-    pages = []
-    for number, figure in enumerate(figures, 1):
-        figure.savefig(folder / f"{number}.pgf")
-        width, height = figure.get_size_inches()
-        size = rf"\pagewidth={width:f}in \pageheight={height:f}in"
-        pages.append(rf"{size} \shipout\vbox{{\hbox{{\input{{{number}.pgf}}}}}}")
-    lines = [
-        r"\documentclass{article}",
-        r"\usepackage{pgf}",
-        _get_preamble(),
-        r"\hoffset=-1in \voffset=-1in",
-        r"\begin{document}",
-        *pages,
-        r"\end{document}",
-    ]
-    book = folder / "book.tex"
-    book.write_text("\n".join(lines))
+    # 各図を .pgf として書き出し、図ごとのページ寸法を設定して 1 本の TeX ソースへまとめる。
+    # \hoffset と \voffset に -1in を指定し、TeX 既定の左・上 1 インチの余白を打ち消す。
+    page_commands = []
+    for figure_number, figure in enumerate(figures, 1):
+        figure.savefig(build_dir / f"{figure_number}.pgf")
+        width_in, height_in = figure.get_size_inches()
+        page_commands.append(
+            rf"\pagewidth={width_in:f}in \pageheight={height_in:f}in "
+            rf"\shipout\vbox{{\hbox{{\input{{{figure_number}.pgf}}}}}}"
+        )
+    tex_path = build_dir / "book.tex"
+    tex_path.write_text(
+        "\n".join(
+            [
+                r"\documentclass{article}",
+                r"\usepackage{pgf}",
+                _get_preamble(),
+                r"\hoffset=-1in \voffset=-1in",
+                r"\begin{document}",
+                *page_commands,
+                r"\end{document}",
+            ]
+        )
+    )
 
-    # max_print_line は、長い警告が、ログの途中で折り返されないようにするための指定。
-    command = ["lualatex", "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape"]
+    # 長い警告行がログの途中で折り返されて抽出漏れしないよう max_print_line を 1000 に設定する。
+    # 組版失敗時は自前のエラー抽出で終了させるため check=False とする。
     result = subprocess.run(
-        [*command, book.name],
-        cwd=folder,
+        [
+            "lualatex",
+            "-interaction=nonstopmode",
+            "-halt-on-error",
+            "-no-shell-escape",
+            tex_path.name,
+        ],
+        cwd=build_dir,
         env={**os.environ, "max_print_line": "1000"},
         capture_output=True,
         text=True,
@@ -147,37 +193,52 @@ def typeset(figures: list[Figure], folder: Path) -> Path:
     )
     if result.returncode:
         sys.exit(f"error: LaTeX failed\n{find_latex_error(result.stdout)}")
-    log = book.with_suffix(".log").read_text(errors="replace")
-    for line in sorted(set(re.findall(r"Missing character: .*", log))):
+
+    # ログから欠落文字の警告を重複除去して抽出し、標準エラー出力へ通知する。
+    log_text = tex_path.with_suffix(".log").read_text(errors="replace")
+    for line in sorted(set(re.findall(r"Missing character: .*", log_text))):
         print(f"warning: {line}", file=sys.stderr)
-    return book.with_suffix(".pdf")
+    return tex_path.with_suffix(".pdf")
 
 
 def describe_error(error: Exception) -> str:
-    """グラフのプログラムで起きた例外を、直すべき場所が分かる説明文にする。"""
-    # 文字の寸法を測るところで失敗したときは、組めなかった文字と、LaTeX のエラーを示す。
-    # matplotlib は、例外の 1 行目に、「\def%{\%}」に続けてその文字を載せる。
+    """グラフプログラムの実行中または組版中に発生した例外を、原因箇所を示す説明文へ整形して返す。
+
+    LaTeX の文字寸法計測で失敗した場合は組版できなかった文字列と LaTeX のエラー内容を返し、
+    それ以外の例外ではスキル内部とライブラリーのフレームを除いたトレースバックを添える。
+    """
+    # 文字寸法計測時の LatexError は、matplotlib が例外 1 行目の `\def%{\%}` の直後に
+    # 対象文字列を埋め込む仕様を利用して、組版に失敗した文字列を取り出す。
     cause = error.__cause__
     if isinstance(cause, LatexError):
-        found = re.search(r"\\def%\{\\%\}(.*)\}$", str(error).splitlines()[0])
-        text = found[1] if found else "a text"
-        return f"error: LaTeX could not typeset {text}\n{find_latex_error(cause.latex_output)}"
+        match = re.search(r"\\def%\{\\%\}(.*)\}$", str(error).splitlines()[0])
+        failed_text = match[1] if match else "a text"
+        return (
+            f"error: LaTeX could not typeset {failed_text}\n{find_latex_error(cause.latex_output)}"
+        )
 
-    steps = [
-        step
-        for step in traceback.extract_tb(error.__traceback__)
-        if not step.filename.startswith(HIDDEN)
+    # スキルやライブラリーのフレームを除き、利用者のコードに該当する行のみを連結する。
+    user_frames = [
+        frame
+        for frame in traceback.extract_tb(error.__traceback__)
+        if not frame.filename.startswith(HIDDEN_TRACEBACK_PREFIXES)
     ]
-    where = "".join(traceback.format_list(steps))
-    return f"error: {type(error).__name__}: {error}\n{where}".rstrip()
+    return f"error: {type(error).__name__}: {error}\n{''.join(traceback.format_list(user_frames))}".rstrip()
 
 
 def find_latex_error(output: str) -> str:
-    """LaTeX の長い出力から、最初のエラーの部分だけを取り出す。見つからなければ、最後の 1500 文字を返す。"""
-    # エラーは「!」で始まる。その後ろに続く、入力の写し、メモリーの使用量、終了の知らせは除く。
-    pattern = r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))"
-    found = re.search(pattern, output, re.MULTILINE | re.DOTALL)
-    return found[0] if found else output[-1500:]
+    """LaTeX の標準出力から最初のエラー箇所を抽出して返す。
+
+    該当箇所が見つからない場合は、出力末尾の最大 1500 文字をそのまま返す。
+    """
+    # 行頭の `! ` から始まり、次の `\typeout`、ノードメモリー使用量行、または致命的終了行の直前までを
+    # 最短一致で取得する。
+    match = re.search(
+        r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))",
+        output,
+        re.MULTILINE | re.DOTALL,
+    )
+    return match[0] if match else output[-1500:]
 
 
 if __name__ == "__main__":

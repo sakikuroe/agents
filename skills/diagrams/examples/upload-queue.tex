@@ -1,7 +1,9 @@
+% 動画の変換を待たずに投稿の受付を完了できる非同期構成を示す構成図の見本。
 \documentclass[tikz, border=16bp]{standalone}
 \usepackage{figstyle}
 \begin{document}
 \begin{tikzpicture}
+% 投稿者から動画変換ワーカーまでの主要コンポーネントと、サーバー側をまとめる領域を配置する。
 \node[pill]             (user)   at (0,0)  {投稿者};
 \node[card]             (api)    at (1,0)  {受付 API};
 \node[queue, blue-main] (queue)  at (2,0)  {変換待ち};
@@ -9,6 +11,7 @@
 \node[database]         (store)  at (2,-1) {動画の保存先};
 \node[area=サーバー側, fit=(api)(queue)(worker)(store)] {};
 
+% 同期処理は実線、キューを介した非同期処理は青の破線で結び、凡例を添える。
 \draw[flow] (user) -- node {投稿} (api);
 \draw[flow, async, blue-main] (api) -- node {依頼} (queue);
 \draw[flow, async, blue-main] (queue) -- node {取り出す} (worker);
