@@ -168,13 +168,10 @@ def draw(source_path: Path, image_id: str, work_dir: Path, *, svg: bool, scale: 
     if svg:
         command.append("--svg")
 
-    # 終了コードに応じてコンテナ起動失敗とプログラム失敗を区別して処理するため check=False とする。
+    # 失敗の原因は podman か render.py が標準エラー出力へ表示済みのため、例外にせず同じ終了コードで終了する。
     result = subprocess.run(
         command, stdout=subprocess.PIPE, text=True, errors="replace", check=False
     )
-    # 125〜127 は podman の仕様上、内部プログラムではなくコンテナ自体の起動失敗を示す終了コード。
-    if result.returncode in (125, 126, 127):
-        sys.exit("error: failed to run the container")
     if result.returncode:
         sys.exit(result.returncode)
     return result.stdout
