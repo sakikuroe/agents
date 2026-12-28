@@ -1,5 +1,8 @@
 """コンテナ内でグラフプログラムを実行し、PDF と確認用 PNG 画像を書き出すスクリプト。
 
+グラフ中の文字と数式は LaTeX で組版する。matplotlib は PDF を直接書き出さず、図を LaTeX 用の描画命令の
+ファイル (.pgf) として書き出し、それを LuaLaTeX が PDF に変換する。
+
 build.py からコンテナ内で呼び出される。標準出力には、書き出した PDF と SVG、および確認用 PNG 画像の
 場所を出力する。グラフプログラム自身の標準出力、配置チェックの警告、およびエラーメッセージはすべて
 標準エラー出力へ送る。
@@ -146,6 +149,7 @@ def start_manager(self: LatexManager) -> None:
 def typeset(figures: list[Figure], build_dir: Path) -> Path:
     """`figures` の全図を 1 図 1 ページの単一 PDF にまとめて `build_dir` へ出力し、そのパスを返す。
 
+    各図を .pgf として書き出し、それらを読み込む 1 本の TeX ソースを LuaLaTeX で PDF に変換する。
     中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。LaTeX の起動を 1 回に集約して
     処理時間を短縮する。フォントに存在しない文字が検出された場合は警告を標準エラー出力へ表示して
     処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出したエラー内容を表示して終了する。
