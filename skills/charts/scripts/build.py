@@ -14,7 +14,7 @@
        見た目は style/figstyle/ が決める。
     3. 文字の重なりやはみ出しを調べ、あれば警告を表示する (layout_check.py)。
 
-確認用の画像と途中のファイルは、プロジェクトの .cache/ に置くので、図の場所には残らない。
+確認用の画像と途中のファイルは、プログラムと同じ場所の .cache/ に置く。
 """
 
 import argparse
@@ -48,8 +48,8 @@ def parse_arguments() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Draw a matplotlib chart (.py) into a PDF, and make images to check it by eye.",
         epilog=(
-            "The PDF is written next to the program. The images and intermediate files go to .cache/ in\n"
-            "the project (the git repository, or the folder of the program when it is not in one).\n\n"
+            "The PDF is written next to the program. The images and intermediate files go to .cache/\n"
+            "in the same folder.\n\n"
             "examples:\n"
             "  %(prog)s path/to/chart.py\n"
             "  %(prog)s --svg --scale 3 path/to/chart.py"
@@ -76,17 +76,10 @@ def parse_arguments() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def project_root(source: Path) -> Path:
-    """プログラムのあるプロジェクトの場所。git のリポジトリならその全体で、管理外なら、プログラムのあるフォルダー。"""
-    folders = (folder for folder in source.parents if (folder / ".git").exists())
-    return next(folders, source.parent)
-
-
 def work_folder(source: Path) -> Path:
-    """確認用の画像と途中のファイルの置き場所を、プロジェクトの .cache/ の中に、プログラムごとに用意する。"""
-    root = project_root(source)
-    cache = root / ".cache"
-    folder = cache / source.relative_to(root)
+    """確認用の画像と途中のファイルの置き場所を、プログラムと同じ場所の .cache/ の中に、プログラムごとに用意する。"""
+    cache = source.parent / ".cache"
+    folder = cache / source.name
     folder.mkdir(parents=True, exist_ok=True)
     if not (cache / ".gitignore").exists():
         (cache / ".gitignore").write_text("*\n")  # .cache/ の全体を、git の対象から外す
@@ -117,7 +110,7 @@ def container_command(source: Path, image: str, out_dir: Path, variables: list[s
 
     variables は、コンテナの中に渡す環境変数で、「名前=値」の形で書く。
     """
-    # プログラムから「../」でデータを読めるように、プロジェクト全体を見せる。
+    # コンテナに見せるのは、プログラムのあるフォルダーと、スキルのフォルダーだけ。
     # フォルダーはコンテナの中でも同じ場所に置くので、エラーに出る場所がそのまま通じる。
     # 書き込めるのは途中のファイルの置き場所だけで、外への通信もできない。
     command = ["podman", "run", "--rm", "--init", "--network=none", f"--workdir={source.parent}"]
@@ -126,7 +119,7 @@ def container_command(source: Path, image: str, out_dir: Path, variables: list[s
     command.append("--security-opt=label=disable")
     command += [f"--env={variable}" for variable in variables]
     command.append(f"--volume={out_dir}:{out_dir}")
-    for folder in {project_root(source), SKILL_DIR}:
+    for folder in {source.parent, SKILL_DIR}:
         command.append(f"--volume={folder}:{folder}:ro")
     command.append(image)
     return command
