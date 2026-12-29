@@ -41,37 +41,6 @@ IMAGE = "skill-diagrams:latest"
 HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
-def main() -> None:
-    """コマンドライン引数を検証して図を組版し、出力パスを標準出力へ、警告を標準エラー出力へ出力する。
-
-    指定されたソースファイルが存在しない場合、拡張子が .tex でない場合、またはコンテナ構築・
-    組版・SVG 変換に失敗した場合は、エラーを標準エラー出力へ表示して非 0 で終了する。
-    """
-    # コマンドライン引数を解析し、入力ファイルが存在する .tex ファイルであることを確認する。
-    args = parse_arguments()
-    source_path = args.source.resolve()
-    if not source_path.is_file():
-        sys.exit(f"error: file not found: {args.source}")
-    if source_path.suffix != ".tex":
-        sys.exit(f"error: expected a .tex file: {args.source}")
-
-    # コンテナを用意し、ソース別の作業ディレクトリーを .cache/ 配下に作成する。
-    image_id = prepare_container(rebuild=args.rebuild)
-    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
-    cache_dir = source_path.parent / ".cache"
-    work_dir = cache_dir / source_path.name
-    work_dir.mkdir(parents=True, exist_ok=True)
-    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
-    if not (cache_dir / ".gitignore").exists():
-        (cache_dir / ".gitignore").write_text("*\n")
-
-    # PDF を組版し、確認用画像・配置警告・SVG を出力する。
-    pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
-    page_names = report(pdf_path, work_dir, image_id, scale=args.scale)
-    if args.svg:
-        print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
-
-
 def parse_arguments() -> argparse.Namespace:
     """コマンドライン引数を解析して返す。
 
@@ -164,6 +133,26 @@ def container_command(source_path: Path, image_id: str) -> list[str]:
     return command
 
 
+def find_error(log_text: str) -> str:
+    """LaTeX のログ全文 `log_text` から最初のエラー箇所を抽出して返す。
+
+    該当箇所が見つからない場合は、位置収束失敗の案内またはログ末尾の最大 2000 文字を返す。
+    """
+    # 行頭の `! ` または `ファイル名:行番号: ` から始まるエラー行と、直後の原因コンテキスト最大 8 行を抽出する。
+    match = re.search(r"^(?:!|\S+:\d+:) .*(?:\n.*){0,8}", log_text, re.MULTILINE)
+    if match:
+        # 抽出範囲に LaTeX のメモリー統計行が紛れ込んだ場合はそれ以降を切り捨てる。
+        return match[0].split("\nHere is how much")[0].rstrip()
+
+    # 相互参照の位置が収束せず latexmk が上限回数で停止した場合はエラー行が出ないため専用案内を返す。
+    if "Rerun to get" in log_text:
+        return (
+            "the positions keep moving. "
+            "Something visible probably points at a \\term that is hidden in that step"
+        )
+    return log_text[-2000:]
+
+
 def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、同じディレクトリーに置いた PDF のパスを返す。
 
@@ -198,26 +187,6 @@ def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     pdf_path = source_path.with_suffix(".pdf")
     shutil.copyfile(build_dir / pdf_path.name, pdf_path)
     return pdf_path
-
-
-def find_error(log_text: str) -> str:
-    """LaTeX のログ全文 `log_text` から最初のエラー箇所を抽出して返す。
-
-    該当箇所が見つからない場合は、位置収束失敗の案内またはログ末尾の最大 2000 文字を返す。
-    """
-    # 行頭の `! ` または `ファイル名:行番号: ` から始まるエラー行と、直後の原因コンテキスト最大 8 行を抽出する。
-    match = re.search(r"^(?:!|\S+:\d+:) .*(?:\n.*){0,8}", log_text, re.MULTILINE)
-    if match:
-        # 抽出範囲に LaTeX のメモリー統計行が紛れ込んだ場合はそれ以降を切り捨てる。
-        return match[0].split("\nHere is how much")[0].rstrip()
-
-    # 相互参照の位置が収束せず latexmk が上限回数で停止した場合はエラー行が出ないため専用案内を返す。
-    if "Rerun to get" in log_text:
-        return (
-            "the positions keep moving. "
-            "Something visible probably points at a \\term that is hidden in that step"
-        )
-    return log_text[-2000:]
 
 
 def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> list[str]:
@@ -288,6 +257,37 @@ def write_svgs(pdf_path: Path, page_names: list[str], image_id: str) -> list[Pat
     if result.returncode:
         sys.exit(f"error: failed to write the SVG\n{result.stderr}")
     return svg_paths
+
+
+def main() -> None:
+    """コマンドライン引数を検証して図を組版し、出力パスを標準出力へ、警告を標準エラー出力へ出力する。
+
+    指定されたソースファイルが存在しない場合、拡張子が .tex でない場合、またはコンテナ構築・
+    組版・SVG 変換に失敗した場合は、エラーを標準エラー出力へ表示して非 0 で終了する。
+    """
+    # コマンドライン引数を解析し、入力ファイルが存在する .tex ファイルであることを確認する。
+    args = parse_arguments()
+    source_path = args.source.resolve()
+    if not source_path.is_file():
+        sys.exit(f"error: file not found: {args.source}")
+    if source_path.suffix != ".tex":
+        sys.exit(f"error: expected a .tex file: {args.source}")
+
+    # コンテナを用意し、ソース別の作業ディレクトリーを .cache/ 配下に作成する。
+    image_id = prepare_container(rebuild=args.rebuild)
+    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
+    cache_dir = source_path.parent / ".cache"
+    work_dir = cache_dir / source_path.name
+    work_dir.mkdir(parents=True, exist_ok=True)
+    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
+    if not (cache_dir / ".gitignore").exists():
+        (cache_dir / ".gitignore").write_text("*\n")
+
+    # PDF を組版し、確認用画像・配置警告・SVG を出力する。
+    pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
+    page_names = report(pdf_path, work_dir, image_id, scale=args.scale)
+    if args.svg:
+        print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
 
 
 if __name__ == "__main__":

@@ -16,6 +16,56 @@ from PIL import Image, ImageDraw, ImageFont
 PAGES_PER_SHEET = 12
 
 
+def _draw_sheet(
+    document: pdfium.PdfDocument, names: list[str], page_range: range, font: Path
+) -> Image.Image:
+    """`page_range` のページ (0 始まり) を縮小し、ページ名を添えて格子状に並べた画像を返す。
+
+    `page_range` には 1 ページ以上が含まれている必要がある。`names` は全ページの名前一覧、
+    `font` は各マスの見出し描画に用いるフォントファイルのパスである。
+    """
+    # ページ数が 4 以下なら 2 列、5 以上なら 3 列とし、縦長ページで全体が長くなりすぎないよう
+    # マスの高さの上限をマスの幅と同じ値に抑える。
+    column_count = 2 if len(page_range) <= 4 else 3
+    # 全体幅 1900px を列数で等分して 1 マスの幅とし、余白 16px と見出し領域 24px を確保する。
+    cell_width, padding, heading_height = 1900 / column_count, 16, 24
+    page_sizes = [document[page_index].get_size() for page_index in page_range]
+    cell_height = min(
+        max(page_height / page_width for page_width, page_height in page_sizes)
+        * (cell_width - padding),
+        cell_width,
+    )
+    # 負数の切り捨て除算を利用して、ページ数を列数で割った値の切り上げ (行数) を求める。
+    row_count = -(-len(page_range) // column_count)
+
+    # 灰色の背景上に各ページの見出しと縮小画像を左上から右方向へ順に配置する。
+    overview = Image.new(
+        "RGB",
+        (1900 + padding, math.ceil(row_count * (cell_height + heading_height + padding) + padding)),
+        "#cccccc",
+    )
+    canvas = ImageDraw.Draw(overview)
+    heading_font = ImageFont.truetype(font, 17)
+    for cell_index, (page_index, (page_width, page_height)) in enumerate(
+        zip(page_range, page_sizes, strict=True)
+    ):
+        row, column = divmod(cell_index, column_count)
+        left = padding + column * cell_width
+        top = padding + row * (cell_height + heading_height + padding)
+        # ベースライン基準 (anchor="ls") で見出し文字列の高さ 17px 分下げて配置する。
+        canvas.text(
+            (left, top + 17), names[page_index], fill="black", font=heading_font, anchor="ls"
+        )
+
+        # アスペクト比を保ったままマス内に収まる最大倍率を求め、左上にそろえて貼り付ける。
+        render_scale = min((cell_width - padding) / page_width, cell_height / page_height)
+        overview.paste(
+            document[page_index].render(scale=render_scale).to_pil(),
+            (round(left), round(top + heading_height)),
+        )
+    return overview
+
+
 def write_previews(
     document: pdfium.PdfDocument,
     names: list[str],
@@ -73,53 +123,3 @@ def write_previews(
     for stale_path in set(output_dir.glob("*.png")) - written_paths:
         stale_path.unlink()
     return messages
-
-
-def _draw_sheet(
-    document: pdfium.PdfDocument, names: list[str], page_range: range, font: Path
-) -> Image.Image:
-    """`page_range` のページ (0 始まり) を縮小し、ページ名を添えて格子状に並べた画像を返す。
-
-    `page_range` には 1 ページ以上が含まれている必要がある。`names` は全ページの名前一覧、
-    `font` は各マスの見出し描画に用いるフォントファイルのパスである。
-    """
-    # ページ数が 4 以下なら 2 列、5 以上なら 3 列とし、縦長ページで全体が長くなりすぎないよう
-    # マスの高さの上限をマスの幅と同じ値に抑える。
-    column_count = 2 if len(page_range) <= 4 else 3
-    # 全体幅 1900px を列数で等分して 1 マスの幅とし、余白 16px と見出し領域 24px を確保する。
-    cell_width, padding, heading_height = 1900 / column_count, 16, 24
-    page_sizes = [document[page_index].get_size() for page_index in page_range]
-    cell_height = min(
-        max(page_height / page_width for page_width, page_height in page_sizes)
-        * (cell_width - padding),
-        cell_width,
-    )
-    # 負数の切り捨て除算を利用して、ページ数を列数で割った値の切り上げ (行数) を求める。
-    row_count = -(-len(page_range) // column_count)
-
-    # 灰色の背景上に各ページの見出しと縮小画像を左上から右方向へ順に配置する。
-    overview = Image.new(
-        "RGB",
-        (1900 + padding, math.ceil(row_count * (cell_height + heading_height + padding) + padding)),
-        "#cccccc",
-    )
-    canvas = ImageDraw.Draw(overview)
-    heading_font = ImageFont.truetype(font, 17)
-    for cell_index, (page_index, (page_width, page_height)) in enumerate(
-        zip(page_range, page_sizes, strict=True)
-    ):
-        row, column = divmod(cell_index, column_count)
-        left = padding + column * cell_width
-        top = padding + row * (cell_height + heading_height + padding)
-        # ベースライン基準 (anchor="ls") で見出し文字列の高さ 17px 分下げて配置する。
-        canvas.text(
-            (left, top + 17), names[page_index], fill="black", font=heading_font, anchor="ls"
-        )
-
-        # アスペクト比を保ったままマス内に収まる最大倍率を求め、左上にそろえて貼り付ける。
-        render_scale = min((cell_width - padding) / page_width, cell_height / page_height)
-        overview.paste(
-            document[page_index].render(scale=render_scale).to_pil(),
-            (round(left), round(top + heading_height)),
-        )
-    return overview

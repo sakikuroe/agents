@@ -30,24 +30,6 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 IMAGE = "skill-charts:latest"
 
 
-def main() -> None:
-    """コマンドライン引数を検証してグラフを描画し、出力パスを標準出力へ、警告を標準エラー出力へ出力する。
-
-    指定されたソースファイルが存在しない場合、拡張子が .py でない場合、またはコンテナの構築や
-    描画に失敗した場合は、エラーメッセージを標準エラー出力へ表示して非 0 の終了コードで終了する。
-    """
-    # コマンドライン引数を解析し、入力ファイルが存在する .py ファイルであることを確認する。
-    args = parse_arguments()
-    source_path = args.source.resolve()
-    if not source_path.is_file():
-        sys.exit(f"error: file not found: {args.source}")
-    if source_path.suffix != ".py":
-        sys.exit(f"error: expected a .py file: {args.source}")
-
-    image_id = prepare_container(rebuild=args.rebuild)
-    draw(source_path, image_id, svg=args.svg, scale=args.scale)
-
-
 def parse_arguments() -> argparse.Namespace:
     """コマンドライン引数を解析して返す。
 
@@ -158,6 +140,24 @@ def draw(source_path: Path, image_id: str, *, svg: bool, scale: float) -> None:
     result = subprocess.run(command, check=False)
     if result.returncode:
         sys.exit(result.returncode)
+
+
+def main() -> None:
+    """コマンドライン引数を検証してグラフを描画し、出力パスを標準出力へ、警告を標準エラー出力へ出力する。
+
+    指定されたソースファイルが存在しない場合、拡張子が .py でない場合、またはコンテナの構築や
+    描画に失敗した場合は、エラーメッセージを標準エラー出力へ表示して非 0 の終了コードで終了する。
+    """
+    # コマンドライン引数を解析し、入力ファイルが存在する .py ファイルであることを確認する。
+    args = parse_arguments()
+    source_path = args.source.resolve()
+    if not source_path.is_file():
+        sys.exit(f"error: file not found: {args.source}")
+    if source_path.suffix != ".py":
+        sys.exit(f"error: expected a .py file: {args.source}")
+
+    image_id = prepare_container(rebuild=args.rebuild)
+    draw(source_path, image_id, svg=args.svg, scale=args.scale)
 
 
 if __name__ == "__main__":

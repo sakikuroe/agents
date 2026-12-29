@@ -43,74 +43,6 @@ HIDDEN_TRACEBACK_PREFIXES = (
 HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
-def main() -> None:
-    """引数を解析し、グラフの実行・組版・配置検査・PDF/SVG/PNG の書き出しを行う。
-
-    図が 1 つも生成されなかった場合や、プログラム実行・LaTeX 組版で例外が発生した場合は、
-    利用者が原因を特定できるメッセージを表示して非 0 で終了する。
-    """
-    # build.py から渡された引数を解析する。
-    parser = argparse.ArgumentParser()
-    parser.add_argument("source", type=Path)
-    parser.add_argument("--scale", type=float)
-    parser.add_argument("--svg", action="store_true")
-    args = parser.parse_args()
-
-    # 確認用 PNG と中間ファイルを置く作業ディレクトリーを、ソース別に .cache/ 配下へ作成する。
-    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
-    cache_dir = args.source.parent / ".cache"
-    work_dir = cache_dir / args.source.name
-    work_dir.mkdir(parents=True, exist_ok=True)
-    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
-    if not (cache_dir / ".gitignore").exists():
-        (cache_dir / ".gitignore").write_text("*\n")
-
-    # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
-    # ここで発生する例外は利用者のプログラムに起因するため、すべて捕捉して整形表示する。
-    try:
-        figures = run_program(args.source)
-        if not figures:
-            sys.exit("error: the script made no figure")
-        combined_pdf = typeset(figures, work_dir / "build")
-        figure_problems = [find_layout_problems(figure) for figure in figures]
-    except Exception as error:  # noqa: BLE001
-        sys.exit(describe_error(error))
-
-    # 図が複数ある場合はソース名の末尾に図のラベルまたは 1 始まりの連番を付与する。
-    figure_stems = [args.source.stem]
-    if len(figures) > 1:
-        figure_stems = [
-            f"{args.source.stem}-{figure.get_label() or figure_number}"
-            for figure_number, figure in enumerate(figures, 1)
-        ]
-
-    # まとめた PDF を 1 図 1 ファイルに分割してプログラムと同じディレクトリーへ書き出し、場所・寸法・警告を
-    # 出力する。最後に確認用 PNG を生成する。
-    with pdfium.PdfDocument(combined_pdf) as document:
-        for page_index, (stem, warnings) in enumerate(
-            zip(figure_stems, figure_problems, strict=True)
-        ):
-            # 図のラベルに "." が含まれる場合でも拡張子が欠けないよう with_suffix は使わない。
-            pdf_path = args.source.with_name(f"{stem}.pdf")
-            with pdfium.PdfDocument.new() as single_pdf:
-                single_pdf.import_pages(document, [page_index])
-                single_pdf.save(pdf_path)
-
-            # PDF の寸法はポイント単位 (1/72 インチ) のため、25.4 / 72 を掛けてミリメートルへ換算する。
-            width_mm, height_mm = (side / 72 * 25.4 for side in document[page_index].get_size())
-            print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
-            if args.svg:
-                svg_path = args.source.with_name(f"{stem}.svg")
-                subprocess.run(["pdftocairo", "-svg", pdf_path, svg_path], check=True)
-                print(svg_path)
-            for warning in warnings:
-                print(f"warning: {stem}: {warning}", file=sys.stderr)
-        print(
-            *write_previews(document, figure_stems, work_dir, scale=args.scale, font=HEADING_FONT),
-            sep="\n",
-        )
-
-
 def run_program(source_path: Path) -> list[Figure]:
     """`source_path` のグラフプログラムを実行し、生成された Figure を番号順のリストで返す。
 
@@ -128,6 +60,21 @@ def run_program(source_path: Path) -> list[Figure]:
             if exit_exc.code not in (0, None):
                 sys.exit(f"error: the script stopped with sys.exit({exit_exc.code!r})")
     return [plt.figure(figure_number) for figure_number in plt.get_fignums()]
+
+
+def find_latex_error(output: str) -> str:
+    """LaTeX の標準出力から最初のエラー箇所を抽出して返す。
+
+    該当箇所が見つからない場合は、出力末尾の最大 1500 文字をそのまま返す。
+    """
+    # 行頭の `! ` から始まり、次の `\typeout`、ノードメモリー使用量行、または致命的終了行の直前までを
+    # 最短一致で取得する。
+    match = re.search(
+        r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))",
+        output,
+        re.MULTILINE | re.DOTALL,
+    )
+    return match[0] if match else output[-1500:]
 
 
 def typeset(figures: list[Figure], build_dir: Path) -> Path:
@@ -221,19 +168,72 @@ def describe_error(error: Exception) -> str:
     return f"error: {type(error).__name__}: {error}\n{''.join(traceback.format_list(user_frames))}".rstrip()
 
 
-def find_latex_error(output: str) -> str:
-    """LaTeX の標準出力から最初のエラー箇所を抽出して返す。
+def main() -> None:
+    """引数を解析し、グラフの実行・組版・配置検査・PDF/SVG/PNG の書き出しを行う。
 
-    該当箇所が見つからない場合は、出力末尾の最大 1500 文字をそのまま返す。
+    図が 1 つも生成されなかった場合や、プログラム実行・LaTeX 組版で例外が発生した場合は、
+    利用者が原因を特定できるメッセージを表示して非 0 で終了する。
     """
-    # 行頭の `! ` から始まり、次の `\typeout`、ノードメモリー使用量行、または致命的終了行の直前までを
-    # 最短一致で取得する。
-    match = re.search(
-        r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))",
-        output,
-        re.MULTILINE | re.DOTALL,
-    )
-    return match[0] if match else output[-1500:]
+    # build.py から渡された引数を解析する。
+    parser = argparse.ArgumentParser()
+    parser.add_argument("source", type=Path)
+    parser.add_argument("--scale", type=float)
+    parser.add_argument("--svg", action="store_true")
+    args = parser.parse_args()
+
+    # 確認用 PNG と中間ファイルを置く作業ディレクトリーを、ソース別に .cache/ 配下へ作成する。
+    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
+    cache_dir = args.source.parent / ".cache"
+    work_dir = cache_dir / args.source.name
+    work_dir.mkdir(parents=True, exist_ok=True)
+    # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
+    if not (cache_dir / ".gitignore").exists():
+        (cache_dir / ".gitignore").write_text("*\n")
+
+    # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
+    # ここで発生する例外は利用者のプログラムに起因するため、すべて捕捉して整形表示する。
+    try:
+        figures = run_program(args.source)
+        if not figures:
+            sys.exit("error: the script made no figure")
+        combined_pdf = typeset(figures, work_dir / "build")
+        figure_problems = [find_layout_problems(figure) for figure in figures]
+    except Exception as error:  # noqa: BLE001
+        sys.exit(describe_error(error))
+
+    # 図が複数ある場合はソース名の末尾に図のラベルまたは 1 始まりの連番を付与する。
+    figure_stems = [args.source.stem]
+    if len(figures) > 1:
+        figure_stems = [
+            f"{args.source.stem}-{figure.get_label() or figure_number}"
+            for figure_number, figure in enumerate(figures, 1)
+        ]
+
+    # まとめた PDF を 1 図 1 ファイルに分割してプログラムと同じディレクトリーへ書き出し、場所・寸法・警告を
+    # 出力する。最後に確認用 PNG を生成する。
+    with pdfium.PdfDocument(combined_pdf) as document:
+        for page_index, (stem, warnings) in enumerate(
+            zip(figure_stems, figure_problems, strict=True)
+        ):
+            # 図のラベルに "." が含まれる場合でも拡張子が欠けないよう with_suffix は使わない。
+            pdf_path = args.source.with_name(f"{stem}.pdf")
+            with pdfium.PdfDocument.new() as single_pdf:
+                single_pdf.import_pages(document, [page_index])
+                single_pdf.save(pdf_path)
+
+            # PDF の寸法はポイント単位 (1/72 インチ) のため、25.4 / 72 を掛けてミリメートルへ換算する。
+            width_mm, height_mm = (side / 72 * 25.4 for side in document[page_index].get_size())
+            print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
+            if args.svg:
+                svg_path = args.source.with_name(f"{stem}.svg")
+                subprocess.run(["pdftocairo", "-svg", pdf_path, svg_path], check=True)
+                print(svg_path)
+            for warning in warnings:
+                print(f"warning: {stem}: {warning}", file=sys.stderr)
+        print(
+            *write_previews(document, figure_stems, work_dir, scale=args.scale, font=HEADING_FONT),
+            sep="\n",
+        )
 
 
 if __name__ == "__main__":

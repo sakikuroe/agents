@@ -43,25 +43,68 @@ class Row(NamedTuple):
     area: Bbox
 
 
-def find_layout_problems(figure: Figure) -> list[str]:
-    """`figure` 内の配置の乱れを検査し、英語の警告文を出現順・重複なしのリストで返す。
+def _visible_texts(figure: Figure) -> list[Text]:
+    """`figure` 内で実際に描画される非空白の `Text` 要素をすべて収集して返す。"""
+    texts = list(figure.texts)
+    for ax in figure.axes:
+        if not ax.get_visible():
+            continue
+        texts += [*ax.texts, ax.title, ax._left_title, ax._right_title]
+        for axis in (ax.xaxis, ax.yaxis):
+            if ax.axison and axis.get_visible():
+                texts.append(axis.label)
+                for tick in axis._update_ticks():
+                    texts += [tick.label1, tick.label2]
+        if ax.get_legend():
+            texts += ax.get_legend().get_texts()
+    return [text for text in texts if text.get_visible() and text.get_text().strip()]
 
-    問題が検出されない場合は空リストを返す。
+
+def _row_areas(text: Text, renderer: RendererBase) -> list[Bbox]:
+    """`text` の描画範囲を上から 1 行ずつの `Bbox` (単位は画素) で返す。
+
+    空行は除外する。回転している文字は分割せず全体を 1 つの `Bbox` として返す。
     """
-    renderer = figure.canvas.get_renderer()
-    rows = [
-        Row(text, row_bbox)
-        for text in _visible_texts(figure)
-        for row_bbox in _row_areas(text, renderer)
+    # 引き出し線付きの Annotation で矢印領域を含めないよう、まず配置を確定させてから
+    # 基底クラス Text の get_window_extent を直接呼び出して文字列本体のみの範囲を得る。
+    text.get_window_extent(renderer)
+    full_bbox = Text.get_window_extent(text, renderer)
+
+    # 複数行の水平文字は全体高さを均等分割し、横位置と幅は行ごとのレイアウト結果から求める。
+    layout_bbox, line_infos = text._get_layout(renderer)[:2]
+    if text.get_rotation() or len(line_infos) == 1:
+        row_bboxes = [full_bbox]
+    else:
+        line_height = full_bbox.height / len(line_infos)
+        row_bboxes = []
+        for row_number, (_, (line_width, *_), (line_x, _)) in enumerate(line_infos, 1):
+            if line_width:
+                left = full_bbox.x0 + line_x - layout_bbox.x0
+                bottom = full_bbox.y1 - line_height * row_number
+                row_bboxes.append(Bbox.from_bounds(left, bottom, line_width, line_height))
+
+    # 書体が持つ上下の余白で重なりを誤検出しないよう、文字サイズの 1 割を上下から削る。
+    trim_px = 0.1 * text.get_fontsize() * text.get_figure(root=True).dpi / 72
+    return [
+        Bbox.from_extents(bbox.x0, bbox.y0 + trim_px, bbox.x1, bbox.y1 - trim_px)
+        for bbox in row_bboxes
     ]
-    problems = [
-        *_check_texts(rows, figure),
-        *_check_marks(rows, renderer),
-        *_check_names(rows),
-        *_check_points(figure),
-        *_check_titles(figure),
-    ]
-    return list(dict.fromkeys(problems))
+
+
+def _name(text: Text) -> str:
+    """警告文へ埋め込むため、`text` の内容を字間指定命令を除いた 1 行の文字列へ整形して返す。"""
+    # 表見出しなどに挿入される LuaLaTeX の `\addfontfeatures{...}` 命令を除去してから空白を正規化する。
+    return " ".join(re.sub(r"\\addfontfeatures\{.*?\}", "", text.get_text()).split())
+
+
+def _contains(outer: Bbox, inner: Bbox) -> bool:
+    """`inner` が `outer` の内側に収まっているかを返す。境界が一致する場合も True とする。"""
+    return (
+        outer.x0 <= inner.x0
+        and inner.x1 <= outer.x1
+        and outer.y0 <= inner.y0
+        and inner.y1 <= outer.y1
+    )
 
 
 def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
@@ -85,6 +128,61 @@ def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
         if first.text is not second.text and first.area.overlaps(second.area):
             problems.append(f'the texts "{_name(first.text)}" and "{_name(second.text)}" overlap')
     return problems
+
+
+def _outline(shape: Patch) -> list[Path]:
+    """`shape` の輪郭を表示座標系の折れ線 `Path` のリストで返す。
+
+    矢印 (`FancyArrowPatch`) の場合は先頭要素が軸、残りの要素が矢尻の折れ線となる。
+    """
+    # 扇形の中心点など実際には描画されない制御点を除くため、多角形近似の折れ線へ変換する。
+    transformed_path = shape.get_transform().transform_path(shape.get_path())
+    return [Path(vertices) for vertices in transformed_path.to_polygons(closed_only=False)]
+
+
+def _touches(mark: Artist, target_bbox: Bbox) -> bool:
+    """`mark` (線・点・矢印・図形の輪郭・軸線) が `target_bbox` と接触するかを返す。
+
+    クリップにより軸の外側に隠れた部分は除外する。`contour` の線や `fill_between` の面のように
+    文字を重ねて使うものと、背景に敷いた淡い面には、重なっていても False を返す。
+    """
+    # 非表示要素や、背景に敷いた淡い面は文字の判読を妨げないため対象外とする。
+    if not mark.get_visible():
+        return False
+    # sRGB の相対輝度係数 (0.21, 0.72, 0.07) から不透明度を加味した暗さを求め、濃い面かを判定する。
+    *rgb, opacity = mark.get_facecolor() if isinstance(mark, Patch) else (1, 1, 1, 0)
+    is_dark = opacity * (1 - np.dot(rgb, (0.21, 0.72, 0.07))) > 0.2
+    if mark.get_zorder() < 1 and not (is_dark or isinstance(mark, Line2D)):
+        return False
+    # 軸線 (Spine) はグラフ枠の外側へ離して描くため、軸範囲による切り取りを行わない。
+    if mark.get_clip_on() and not isinstance(mark, Spine):
+        target_bbox = Bbox.intersection(target_bbox, mark.axes.bbox)
+        if target_bbox is None:
+            return False
+
+    # 矢印、図形、軸線は、濃い面または描画される輪郭を持つ場合に限り輪郭折れ線との交差を調べる。
+    if isinstance(mark, Patch):
+        has_visible_edge = is_dark or (mark.get_linewidth() > 0 and mark.get_edgecolor()[3] > 0)
+        return has_visible_edge and any(
+            segment.intersects_bbox(target_bbox, filled=False) for segment in _outline(mark)
+        )
+
+    # Line2D (plot など) は、線分の交差とマーカー中心点の包含を別々に判定する。
+    if hasattr(mark, "get_xydata"):
+        transformed_path = mark.get_transform().transform_path(mark.get_path())
+        if mark.get_linestyle() not in NOT_DRAWN and transformed_path.intersects_bbox(
+            target_bbox, filled=False
+        ):
+            return True
+        return mark.get_marker() not in NOT_DRAWN and any(
+            target_bbox.contains(*point) for point in transformed_path.vertices
+        )
+
+    # PathCollection (scatter など) は各点の中心が範囲内に含まれるかを判定する。
+    if hasattr(mark, "get_sizes") and len(mark.get_offsets()):
+        points = mark.get_offset_transform().transform(mark.get_offsets())
+        return any(target_bbox.contains(*point) for point in points)
+    return False
 
 
 def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
@@ -246,120 +344,22 @@ def _check_titles(figure: Figure) -> list[str]:
     ]
 
 
-def _visible_texts(figure: Figure) -> list[Text]:
-    """`figure` 内で実際に描画される非空白の `Text` 要素をすべて収集して返す。"""
-    texts = list(figure.texts)
-    for ax in figure.axes:
-        if not ax.get_visible():
-            continue
-        texts += [*ax.texts, ax.title, ax._left_title, ax._right_title]
-        for axis in (ax.xaxis, ax.yaxis):
-            if ax.axison and axis.get_visible():
-                texts.append(axis.label)
-                for tick in axis._update_ticks():
-                    texts += [tick.label1, tick.label2]
-        if ax.get_legend():
-            texts += ax.get_legend().get_texts()
-    return [text for text in texts if text.get_visible() and text.get_text().strip()]
+def find_layout_problems(figure: Figure) -> list[str]:
+    """`figure` 内の配置の乱れを検査し、英語の警告文を出現順・重複なしのリストで返す。
 
-
-def _row_areas(text: Text, renderer: RendererBase) -> list[Bbox]:
-    """`text` の描画範囲を上から 1 行ずつの `Bbox` (単位は画素) で返す。
-
-    空行は除外する。回転している文字は分割せず全体を 1 つの `Bbox` として返す。
+    問題が検出されない場合は空リストを返す。
     """
-    # 引き出し線付きの Annotation で矢印領域を含めないよう、まず配置を確定させてから
-    # 基底クラス Text の get_window_extent を直接呼び出して文字列本体のみの範囲を得る。
-    text.get_window_extent(renderer)
-    full_bbox = Text.get_window_extent(text, renderer)
-
-    # 複数行の水平文字は全体高さを均等分割し、横位置と幅は行ごとのレイアウト結果から求める。
-    layout_bbox, line_infos = text._get_layout(renderer)[:2]
-    if text.get_rotation() or len(line_infos) == 1:
-        row_bboxes = [full_bbox]
-    else:
-        line_height = full_bbox.height / len(line_infos)
-        row_bboxes = []
-        for row_number, (_, (line_width, *_), (line_x, _)) in enumerate(line_infos, 1):
-            if line_width:
-                left = full_bbox.x0 + line_x - layout_bbox.x0
-                bottom = full_bbox.y1 - line_height * row_number
-                row_bboxes.append(Bbox.from_bounds(left, bottom, line_width, line_height))
-
-    # 書体が持つ上下の余白で重なりを誤検出しないよう、文字サイズの 1 割を上下から削る。
-    trim_px = 0.1 * text.get_fontsize() * text.get_figure(root=True).dpi / 72
-    return [
-        Bbox.from_extents(bbox.x0, bbox.y0 + trim_px, bbox.x1, bbox.y1 - trim_px)
-        for bbox in row_bboxes
+    renderer = figure.canvas.get_renderer()
+    rows = [
+        Row(text, row_bbox)
+        for text in _visible_texts(figure)
+        for row_bbox in _row_areas(text, renderer)
     ]
-
-
-def _touches(mark: Artist, target_bbox: Bbox) -> bool:
-    """`mark` (線・点・矢印・図形の輪郭・軸線) が `target_bbox` と接触するかを返す。
-
-    クリップにより軸の外側に隠れた部分は除外する。`contour` の線や `fill_between` の面のように
-    文字を重ねて使うものと、背景に敷いた淡い面には、重なっていても False を返す。
-    """
-    # 非表示要素や、背景に敷いた淡い面は文字の判読を妨げないため対象外とする。
-    if not mark.get_visible():
-        return False
-    # sRGB の相対輝度係数 (0.21, 0.72, 0.07) から不透明度を加味した暗さを求め、濃い面かを判定する。
-    *rgb, opacity = mark.get_facecolor() if isinstance(mark, Patch) else (1, 1, 1, 0)
-    is_dark = opacity * (1 - np.dot(rgb, (0.21, 0.72, 0.07))) > 0.2
-    if mark.get_zorder() < 1 and not (is_dark or isinstance(mark, Line2D)):
-        return False
-    # 軸線 (Spine) はグラフ枠の外側へ離して描くため、軸範囲による切り取りを行わない。
-    if mark.get_clip_on() and not isinstance(mark, Spine):
-        target_bbox = Bbox.intersection(target_bbox, mark.axes.bbox)
-        if target_bbox is None:
-            return False
-
-    # 矢印、図形、軸線は、濃い面または描画される輪郭を持つ場合に限り輪郭折れ線との交差を調べる。
-    if isinstance(mark, Patch):
-        has_visible_edge = is_dark or (mark.get_linewidth() > 0 and mark.get_edgecolor()[3] > 0)
-        return has_visible_edge and any(
-            segment.intersects_bbox(target_bbox, filled=False) for segment in _outline(mark)
-        )
-
-    # Line2D (plot など) は、線分の交差とマーカー中心点の包含を別々に判定する。
-    if hasattr(mark, "get_xydata"):
-        transformed_path = mark.get_transform().transform_path(mark.get_path())
-        if mark.get_linestyle() not in NOT_DRAWN and transformed_path.intersects_bbox(
-            target_bbox, filled=False
-        ):
-            return True
-        return mark.get_marker() not in NOT_DRAWN and any(
-            target_bbox.contains(*point) for point in transformed_path.vertices
-        )
-
-    # PathCollection (scatter など) は各点の中心が範囲内に含まれるかを判定する。
-    if hasattr(mark, "get_sizes") and len(mark.get_offsets()):
-        points = mark.get_offset_transform().transform(mark.get_offsets())
-        return any(target_bbox.contains(*point) for point in points)
-    return False
-
-
-def _outline(shape: Patch) -> list[Path]:
-    """`shape` の輪郭を表示座標系の折れ線 `Path` のリストで返す。
-
-    矢印 (`FancyArrowPatch`) の場合は先頭要素が軸、残りの要素が矢尻の折れ線となる。
-    """
-    # 扇形の中心点など実際には描画されない制御点を除くため、多角形近似の折れ線へ変換する。
-    transformed_path = shape.get_transform().transform_path(shape.get_path())
-    return [Path(vertices) for vertices in transformed_path.to_polygons(closed_only=False)]
-
-
-def _contains(outer: Bbox, inner: Bbox) -> bool:
-    """`inner` が `outer` の内側に収まっているかを返す。境界が一致する場合も True とする。"""
-    return (
-        outer.x0 <= inner.x0
-        and inner.x1 <= outer.x1
-        and outer.y0 <= inner.y0
-        and inner.y1 <= outer.y1
-    )
-
-
-def _name(text: Text) -> str:
-    """警告文へ埋め込むため、`text` の内容を字間指定命令を除いた 1 行の文字列へ整形して返す。"""
-    # 表見出しなどに挿入される LuaLaTeX の `\addfontfeatures{...}` 命令を除去してから空白を正規化する。
-    return " ".join(re.sub(r"\\addfontfeatures\{.*?\}", "", text.get_text()).split())
+    problems = [
+        *_check_texts(rows, figure),
+        *_check_marks(rows, renderer),
+        *_check_names(rows),
+        *_check_points(figure),
+        *_check_titles(figure),
+    ]
+    return list(dict.fromkeys(problems))

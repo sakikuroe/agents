@@ -86,22 +86,26 @@ def _spread(positions: Iterable[float], gap: float) -> np.ndarray:
     return spaced[np.argsort(sort_order)]
 
 
-# ======== 線の名前 ========
-def name_lines(ax: Axes, gap: float = 10) -> list[Annotation]:
-    """`plot`・`axhline`・`axvline` の `label` を、凡例の代わりに各線の端へ直接配置して返す。
+def _last_point(line: Line2D) -> Any:
+    """`line` 上の点のうち軸の表示範囲内に含まれる最後の点の座標 `(x, y)` を返す。
 
-    通常の線および `axhline` の名前は線の右側に配置し、縦方向の `axvline` は線の上側に配置する。
-    右端の高さが近い線どうしは名前を上下へずらして細い引き出し線で結ぶ。有彩色の線が 1 本のみ
-    存在する場合は、その線を主役とみなして名前を太字にする。
-
-    `gap` は線の右端と名前の間隔 (単位は 1/72 インチ)。戻り値は生成した `Annotation` のリストで、
-    右側に配置した名前、上側に配置した名前の順に並ぶ。ラベル付きの線がない場合は空リストを返す。
+    `axhline` は軸右端、`axvline` は軸上端の座標を返す。通常の折れ線で範囲内の点が 1 つも
+    存在しない場合は、データ列の最後の点を返す。
     """
-    # matplotlib はラベル未指定の線へ `_` 始まりの内部名を自動付与するため、それらを除外する。
-    labeled_lines = [line for line in ax.get_lines() if not line.get_label().startswith("_")]
-    vertical_lines = [line for line in labeled_lines if getattr(line, "_end", "") == "top"]
-    horizontal_lines = [line for line in labeled_lines if line not in vertical_lines]
-    return _name_right(ax, horizontal_lines, gap) + [_name_top(ax, line) for line in vertical_lines]
+    # 基準線 (`axhline` / `axvline`) はデータ配列が軸比率座標のため、軸の現在範囲から端点を直接求める。
+    label_side = getattr(line, "_end", None)
+    if label_side == "right":
+        return line.axes.get_xlim()[1], line.get_ydata()[0]
+    if label_side == "top":
+        return line.get_xdata()[0], line.axes.get_ylim()[1]
+
+    # 範囲の境界ちょうどにある点が浮動小数点誤差で除外されないよう、範囲幅の 1e-9 倍の余裕を設ける。
+    points, view_lim = line.get_xydata(), line.axes.viewLim
+    tolerance = 1e-9 * np.abs(view_lim.size)
+    is_inside = np.all(
+        (points >= view_lim.min - tolerance) & (points <= view_lim.max + tolerance), axis=1
+    )
+    return points[is_inside][-1] if is_inside.any() else points[-1]
 
 
 def _name_right(ax: Axes, lines: list[Line2D], gap: float) -> list[Annotation]:
@@ -155,26 +159,22 @@ def _name_top(ax: Axes, line: Line2D) -> Annotation:
     return ax.add_artist(annotation)
 
 
-def _last_point(line: Line2D) -> Any:
-    """`line` 上の点のうち軸の表示範囲内に含まれる最後の点の座標 `(x, y)` を返す。
+# ======== 線の名前 ========
+def name_lines(ax: Axes, gap: float = 10) -> list[Annotation]:
+    """`plot`・`axhline`・`axvline` の `label` を、凡例の代わりに各線の端へ直接配置して返す。
 
-    `axhline` は軸右端、`axvline` は軸上端の座標を返す。通常の折れ線で範囲内の点が 1 つも
-    存在しない場合は、データ列の最後の点を返す。
+    通常の線および `axhline` の名前は線の右側に配置し、縦方向の `axvline` は線の上側に配置する。
+    右端の高さが近い線どうしは名前を上下へずらして細い引き出し線で結ぶ。有彩色の線が 1 本のみ
+    存在する場合は、その線を主役とみなして名前を太字にする。
+
+    `gap` は線の右端と名前の間隔 (単位は 1/72 インチ)。戻り値は生成した `Annotation` のリストで、
+    右側に配置した名前、上側に配置した名前の順に並ぶ。ラベル付きの線がない場合は空リストを返す。
     """
-    # 基準線 (`axhline` / `axvline`) はデータ配列が軸比率座標のため、軸の現在範囲から端点を直接求める。
-    label_side = getattr(line, "_end", None)
-    if label_side == "right":
-        return line.axes.get_xlim()[1], line.get_ydata()[0]
-    if label_side == "top":
-        return line.get_xdata()[0], line.axes.get_ylim()[1]
-
-    # 範囲の境界ちょうどにある点が浮動小数点誤差で除外されないよう、範囲幅の 1e-9 倍の余裕を設ける。
-    points, view_lim = line.get_xydata(), line.axes.viewLim
-    tolerance = 1e-9 * np.abs(view_lim.size)
-    is_inside = np.all(
-        (points >= view_lim.min - tolerance) & (points <= view_lim.max + tolerance), axis=1
-    )
-    return points[is_inside][-1] if is_inside.any() else points[-1]
+    # matplotlib はラベル未指定の線へ `_` 始まりの内部名を自動付与するため、それらを除外する。
+    labeled_lines = [line for line in ax.get_lines() if not line.get_label().startswith("_")]
+    vertical_lines = [line for line in labeled_lines if getattr(line, "_end", "") == "top"]
+    horizontal_lines = [line for line in labeled_lines if line not in vertical_lines]
+    return _name_right(ax, horizontal_lines, gap) + [_name_top(ax, line) for line in vertical_lines]
 
 
 # ======== マスの値 ========
@@ -212,6 +212,25 @@ def cell_label(cells: QuadMesh, form: Any = "{:.0f}") -> list[Text]:
             )
         )
     return texts
+
+
+class _BeforeDrawing(Artist):
+    """同一軸内の他の要素より先に描画フック関数 `callback` を実行する非表示の補助 Artist。"""
+
+    # 通常の描画要素 (zorder >= 0) より先に `draw` が呼ばれるよう負の描画順を指定する。
+    zorder = -1
+    # 描画直前にレンダラーを受け取ってレイアウト確定を行うコールバック関数。
+    callback: Callable[[RendererBase], None]
+
+    def __init__(self, callback: Callable[[RendererBase], None]) -> None:
+        """描画フック `callback` を保持し、自動レイアウト計算の対象外として初期化する。"""
+        super().__init__()
+        self.callback = callback
+        self.set_in_layout(False)
+
+    def draw(self, renderer: RendererBase) -> None:
+        """登録された `callback` を `renderer` 付きで実行する。"""
+        self.callback(renderer)
 
 
 # ======== 表 ========
@@ -357,23 +376,72 @@ def table(
     return body_texts
 
 
-class _BeforeDrawing(Artist):
-    """同一軸内の他の要素より先に描画フック関数 `callback` を実行する非表示の補助 Artist。"""
+def _find_bend(wedge: patches.Wedge, y: float) -> tuple[float, float]:
+    """扇形 `wedge` から放射方向へ出した引き出し線が高さ `y` で折れる向きと半径を求める。
 
-    # 通常の描画要素 (zorder >= 0) より先に `draw` が呼ばれるよう負の描画順を指定する。
-    zorder = -1
-    # 描画直前にレンダラーを受け取ってレイアウト確定を行うコールバック関数。
-    callback: Callable[[RendererBase], None]
+    戻り値は `(角度 [ラジアン], 原点から折れ点までの半径 [1.04〜1.3])` である。
+    """
+    # 扇形の両端 10% ずつを除外した 161 個の候補角度を生成する。
+    candidate_angles = np.radians(np.linspace(wedge.theta1, wedge.theta2, 201)[20:-20])
 
-    def __init__(self, callback: Callable[[RendererBase], None]) -> None:
-        """描画フック `callback` を保持し、自動レイアウト計算の対象外として初期化する。"""
-        super().__init__()
-        self.callback = callback
-        self.set_in_layout(False)
+    # 各角度で高さ y に達する半径 `y / sin(theta)` を求める。水平付近での 0 除算は 1e-6 で回避する。
+    sin_values = np.sin(candidate_angles)
+    reach_radii = y / np.where(np.abs(sin_values) > 1e-6, sin_values, 1e-6)
 
-    def draw(self, renderer: RendererBase) -> None:
-        """登録された `callback` を `renderer` 付きで実行する。"""
-        self.callback(renderer)
+    # 折れ点半径が 1.1 に最も近い角度を選び、僅差の場合は扇形中央に近い角度を優先する。
+    best_index = np.argmin(
+        np.abs(reach_radii - 1.1) + 1e-3 * np.abs(candidate_angles - candidate_angles.mean())
+    )
+    return candidate_angles[best_index], np.clip(reach_radii[best_index], 1.04, 1.3)
+
+
+def _name_wedges(ax: Axes, side_wedges: list[tuple[str, patches.Wedge]], side: int) -> None:
+    """ドーナツの片側へ扇形ごとのラベルを縦 1 列に並べ、折れ線状の引き出し線で結ぶ。
+
+    `side_wedges` は `(表示文字列, Wedge)` のリスト、`side` は右側なら 1、左側なら -1 である。
+    ドーナツの中心は原点 `(0, 0)`、外半径は 1 を前提とする。
+    """
+    annotations: list[Annotation] = []
+    leader_lines: list[Line2D] = []
+
+    def place() -> None:
+        """各ラベルを扇形付近の高さへ縦間隔 16bp 以上で配置し、対応する引き出し線を更新する。"""
+        # 16bp の間隔をデータ座標 (外半径 = 1) で扱うため、外半径 1 に相当する bp 長 `radius_pt` で換算する。
+        radius_px = np.diff(ax.transData.transform([(0, 0), (0, 1)])[:, 1])[0]
+        radius_pt = radius_px * 72 / ax.get_figure(root=True).dpi
+        mid_angles = np.radians([wedge.theta1 + wedge.theta2 for _, wedge in side_wedges]) / 2
+        label_heights = _spread(1.1 * np.sin(mid_angles) * radius_pt, 16) / radius_pt
+
+        # 引き出し線は輪の外周から放射方向へ短く伸ばし、ラベルの高さで水平に折って x = ±1.2 まで引く。
+        for (_, wedge), annotation, leader, label_y in zip(
+            side_wedges, annotations, leader_lines, label_heights
+        ):
+            bend_angle, bend_radius = _find_bend(wedge, label_y)
+            leader.set_data(
+                [np.cos(bend_angle), bend_radius * np.cos(bend_angle), 1.2 * side],
+                [np.sin(bend_angle), bend_radius * np.sin(bend_angle), label_y],
+            )
+            annotation.xy, annotation.xyann = (1.2 * side, label_y), (4 * side, 0)
+
+    for text, _ in side_wedges:
+        # 輪に接する始点 (index=0) のみに小さな丸マーカーを付けて接続点を明示する。
+        leader_lines += ax.plot(
+            [],
+            [],
+            "o-",
+            color="gray-500",
+            linewidth=0.75,
+            markersize=2.5,
+            markevery=[0],
+            markeredgewidth=0,
+            clip_on=False,
+            zorder=4,
+        )
+        annotations.append(
+            ax.add_artist(
+                _Placed(text, place, color="gray-700", ha="left" if side > 0 else "right")
+            )
+        )
 
 
 # ======== 構成比の輪 ========
@@ -431,74 +499,6 @@ def donut(
         ]
         _name_wedges(ax, side_wedges, side)
     return wedges
-
-
-def _name_wedges(ax: Axes, side_wedges: list[tuple[str, patches.Wedge]], side: int) -> None:
-    """ドーナツの片側へ扇形ごとのラベルを縦 1 列に並べ、折れ線状の引き出し線で結ぶ。
-
-    `side_wedges` は `(表示文字列, Wedge)` のリスト、`side` は右側なら 1、左側なら -1 である。
-    ドーナツの中心は原点 `(0, 0)`、外半径は 1 を前提とする。
-    """
-    annotations: list[Annotation] = []
-    leader_lines: list[Line2D] = []
-
-    def place() -> None:
-        """各ラベルを扇形付近の高さへ縦間隔 16bp 以上で配置し、対応する引き出し線を更新する。"""
-        # 16bp の間隔をデータ座標 (外半径 = 1) で扱うため、外半径 1 に相当する bp 長 `radius_pt` で換算する。
-        radius_px = np.diff(ax.transData.transform([(0, 0), (0, 1)])[:, 1])[0]
-        radius_pt = radius_px * 72 / ax.get_figure(root=True).dpi
-        mid_angles = np.radians([wedge.theta1 + wedge.theta2 for _, wedge in side_wedges]) / 2
-        label_heights = _spread(1.1 * np.sin(mid_angles) * radius_pt, 16) / radius_pt
-
-        # 引き出し線は輪の外周から放射方向へ短く伸ばし、ラベルの高さで水平に折って x = ±1.2 まで引く。
-        for (_, wedge), annotation, leader, label_y in zip(
-            side_wedges, annotations, leader_lines, label_heights
-        ):
-            bend_angle, bend_radius = _find_bend(wedge, label_y)
-            leader.set_data(
-                [np.cos(bend_angle), bend_radius * np.cos(bend_angle), 1.2 * side],
-                [np.sin(bend_angle), bend_radius * np.sin(bend_angle), label_y],
-            )
-            annotation.xy, annotation.xyann = (1.2 * side, label_y), (4 * side, 0)
-
-    for text, _ in side_wedges:
-        # 輪に接する始点 (index=0) のみに小さな丸マーカーを付けて接続点を明示する。
-        leader_lines += ax.plot(
-            [],
-            [],
-            "o-",
-            color="gray-500",
-            linewidth=0.75,
-            markersize=2.5,
-            markevery=[0],
-            markeredgewidth=0,
-            clip_on=False,
-            zorder=4,
-        )
-        annotations.append(
-            ax.add_artist(
-                _Placed(text, place, color="gray-700", ha="left" if side > 0 else "right")
-            )
-        )
-
-
-def _find_bend(wedge: patches.Wedge, y: float) -> tuple[float, float]:
-    """扇形 `wedge` から放射方向へ出した引き出し線が高さ `y` で折れる向きと半径を求める。
-
-    戻り値は `(角度 [ラジアン], 原点から折れ点までの半径 [1.04〜1.3])` である。
-    """
-    # 扇形の両端 10% ずつを除外した 161 個の候補角度を生成する。
-    candidate_angles = np.radians(np.linspace(wedge.theta1, wedge.theta2, 201)[20:-20])
-
-    # 各角度で高さ y に達する半径 `y / sin(theta)` を求める。水平付近での 0 除算は 1e-6 で回避する。
-    sin_values = np.sin(candidate_angles)
-    reach_radii = y / np.where(np.abs(sin_values) > 1e-6, sin_values, 1e-6)
-
-    # 折れ点半径が 1.1 に最も近い角度を選び、僅差の場合は扇形中央に近い角度を優先する。
-    best_index = np.argmin(
-        np.abs(reach_radii - 1.1) + 1e-3 * np.abs(candidate_angles - candidate_angles.mean())
-    )
-    return candidate_angles[best_index], np.clip(reach_radii[best_index], 1.04, 1.3)
 
 
 # ======== 文字・矢印・平面 ========

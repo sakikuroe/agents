@@ -64,33 +64,9 @@ HUES: dict[str, tuple[str, ...]] = {}
 current: dict[str, Any] = {}
 
 
-def use(theme: str = "standard") -> None:
-    """配色テーマを `theme` へ切り替える。
-
-    色は描画時に解決されるため、プログラム冒頭で 1 回呼び出せば以降のすべての図へ反映される。
-    副作用として `GRAYS`・`HUES`・`current`、matplotlib の名前付き色マップ、カラーマップ、
-    および `rcParams` の配色設定を更新する。`THEMES` に存在しない名前を渡した場合は `ValueError` を送出する。
-    """
-    # テーマ名の妥当性を確認し、モジュール内の共有辞書をインプレースで更新する。
-    if theme not in THEMES:
-        raise ValueError(f"unknown theme {theme!r} (choose from {', '.join(THEMES)})")
-    current.update(THEMES[theme])
-    gray_steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
-    GRAYS.update(zip(gray_steps, _codes(current["grays"])))
-    HUES.update({hue: _codes(codes) for hue, codes in current["hues"].items()})
-
-    # matplotlib 側の内部キャッシュを確実に無効化するため、update ではなく 1 件ずつ代入する。
-    named_colors = _color_names()
-    for name, value in named_colors.items():
-        colors.get_named_colors_mapping()[name] = value
-
-    # カラーマップと rcParams のテーマ依存項目を更新する。
-    _register_colormaps()
-    # `legend.labelcolor` はカスタム色名を受け付けないため、16 進色コードを直接設定する。
-    matplotlib.rcParams["legend.labelcolor"] = GRAYS[700]
-    matplotlib.rcParams["axes.prop_cycle"] = cycler(
-        color=[named_colors[name] for name in current["cycle"]]
-    )
+def _codes(hex_list: str) -> tuple[str, ...]:
+    """空白区切りの 6 桁 16 進色コード列 `hex_list` を分割し、先頭に `#` を付けたタプルで返す。"""
+    return tuple(f"#{code}" for code in hex_list.split())
 
 
 def _color_names() -> dict[str, str]:
@@ -115,40 +91,9 @@ def _color_names() -> dict[str, str]:
     }
 
 
-def _register_colormaps() -> None:
-    """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。"""
-    light, mid, main, deep = range(4)
-    alert_colors = (
-        HUES["yellow"][light],
-        HUES["amber"][mid],
-        HUES["amber"][main],
-        HUES["red"][main],
-        HUES["red"][deep],
-    )
-    colormaps = {
-        "sequential": blend(_codes(current["sequence"]), np.linspace(0, 1, 11)),
-        "alert": blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
-        # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
-        "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
-    }
-    for cmap_name, cmap_stops in colormaps.items():
-        cmap = colors.LinearSegmentedColormap.from_list(cmap_name, cmap_stops)
-        # 反転版 (`<name>_r`) も同時に登録し、既存の同名カラーマップがあれば置き換える。
-        for variant in (cmap, cmap.reversed()):
-            matplotlib.colormaps.unregister(variant.name)
-            matplotlib.colormaps.register(variant)
-
-
-def _codes(hex_list: str) -> tuple[str, ...]:
-    """空白区切りの 6 桁 16 進色コード列 `hex_list` を分割し、先頭に `#` を付けたタプルで返す。"""
-    return tuple(f"#{code}" for code in hex_list.split())
-
-
-def text_on_fill(color: Any) -> str:
-    """塗り色 `color` の上で十分なコントラストが得られる文字色 (`gray-900` または `"white"`) を返す。"""
-    # 線形 RGB へ ITU-R BT.709 (sRGB) の相対輝度係数を掛けて面の明るさ (0〜1) を算出し、0.25 を境に選ぶ。
-    luminance = _to_linear(np.array(colors.to_rgb(color))) @ (0.2126, 0.7152, 0.0722)
-    return GRAYS[900] if luminance > 0.25 else "white"
+def _to_linear(rgb: np.ndarray) -> np.ndarray:
+    """0〜1 の sRGB 配列 `rgb` を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ変換して返す。"""
+    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
 
 
 def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
@@ -194,9 +139,64 @@ def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
     )
 
 
-def _to_linear(rgb: np.ndarray) -> np.ndarray:
-    """0〜1 の sRGB 配列 `rgb` を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ変換して返す。"""
-    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
+def _register_colormaps() -> None:
+    """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。"""
+    light, mid, main, deep = range(4)
+    alert_colors = (
+        HUES["yellow"][light],
+        HUES["amber"][mid],
+        HUES["amber"][main],
+        HUES["red"][main],
+        HUES["red"][deep],
+    )
+    colormaps = {
+        "sequential": blend(_codes(current["sequence"]), np.linspace(0, 1, 11)),
+        "alert": blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
+        # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
+        "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
+    }
+    for cmap_name, cmap_stops in colormaps.items():
+        cmap = colors.LinearSegmentedColormap.from_list(cmap_name, cmap_stops)
+        # 反転版 (`<name>_r`) も同時に登録し、既存の同名カラーマップがあれば置き換える。
+        for variant in (cmap, cmap.reversed()):
+            matplotlib.colormaps.unregister(variant.name)
+            matplotlib.colormaps.register(variant)
+
+
+def use(theme: str = "standard") -> None:
+    """配色テーマを `theme` へ切り替える。
+
+    色は描画時に解決されるため、プログラム冒頭で 1 回呼び出せば以降のすべての図へ反映される。
+    副作用として `GRAYS`・`HUES`・`current`、matplotlib の名前付き色マップ、カラーマップ、
+    および `rcParams` の配色設定を更新する。`THEMES` に存在しない名前を渡した場合は `ValueError` を送出する。
+    """
+    # テーマ名の妥当性を確認し、モジュール内の共有辞書をインプレースで更新する。
+    if theme not in THEMES:
+        raise ValueError(f"unknown theme {theme!r} (choose from {', '.join(THEMES)})")
+    current.update(THEMES[theme])
+    gray_steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
+    GRAYS.update(zip(gray_steps, _codes(current["grays"])))
+    HUES.update({hue: _codes(codes) for hue, codes in current["hues"].items()})
+
+    # matplotlib 側の内部キャッシュを確実に無効化するため、update ではなく 1 件ずつ代入する。
+    named_colors = _color_names()
+    for name, value in named_colors.items():
+        colors.get_named_colors_mapping()[name] = value
+
+    # カラーマップと rcParams のテーマ依存項目を更新する。
+    _register_colormaps()
+    # `legend.labelcolor` はカスタム色名を受け付けないため、16 進色コードを直接設定する。
+    matplotlib.rcParams["legend.labelcolor"] = GRAYS[700]
+    matplotlib.rcParams["axes.prop_cycle"] = cycler(
+        color=[named_colors[name] for name in current["cycle"]]
+    )
+
+
+def text_on_fill(color: Any) -> str:
+    """塗り色 `color` の上で十分なコントラストが得られる文字色 (`gray-900` または `"white"`) を返す。"""
+    # 線形 RGB へ ITU-R BT.709 (sRGB) の相対輝度係数を掛けて面の明るさ (0〜1) を算出し、0.25 を境に選ぶ。
+    luminance = _to_linear(np.array(colors.to_rgb(color))) @ (0.2126, 0.7152, 0.0722)
+    return GRAYS[900] if luminance > 0.25 else "white"
 
 
 # 読み込み時の初期テーマとして `standard` を適用する。

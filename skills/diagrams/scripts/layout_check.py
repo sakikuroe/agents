@@ -80,31 +80,126 @@ class Shapes(NamedTuple):
     bends: list[tuple[Point, Point]]
 
 
-def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
-    """`page` 内の配置の乱れを検査し、英語の警告文を出現順・重複なしのリストで返す。
-
-    問題が検出されない場合は空リストを返す。
-    """
-    # ページから文字と図形を抽出し、文字を含みかつ他の面を内包しない面を箱として特定する。
-    labels, formulas = _read_texts(page)
-    shapes = _read_shapes(page)
-    boxes = []
-    for surface in shapes.surfaces:
-        contained_texts = [text for text, area in labels + formulas if surface.contains(area)]
-        has_nested_surface = any(
-            other != surface and surface.contains(other) for other in shapes.surfaces
+def _read_texts(page: pdfium.PdfPage) -> tuple[list[Label], list[Label]]:
+    """`page` 上の文字を `(通常文字リスト, 数式リスト)` に分類して返す。空白のみの文字は除外する。"""
+    labels, formulas = [], []
+    for span in read_spans(page):
+        text = span.text.strip()
+        if not text:
+            continue
+        # フォントメトリクスの行高には上下余白が含まれるため、ベースラインと文字サイズから実寸を推定する。
+        # 和文を含む通常文字は数式より上方向の背が高いため 0.8 倍、数式は 0.7 倍、下方向は 0.05 倍とする。
+        baseline_y, font_size = span.origin.y, span.size
+        is_formula = "Math" in span.font
+        ascent_ratio = 0.7 if is_formula else 0.8
+        text_rect = Rect(
+            span.left,
+            baseline_y - ascent_ratio * font_size,
+            span.right,
+            baseline_y + 0.05 * font_size,
         )
-        if contained_texts and not has_nested_surface:
-            boxes.append(Box(contained_texts[0], surface))
+        (formulas if is_formula else labels).append(Label(text, text_rect))
+    return labels, formulas
 
-    # テキスト・箱・線・細線の 4 観点で検査し、重複を除いて返す。
-    problems = [
-        *_check_texts(labels, formulas, shapes),
-        *_check_boxes(boxes, shapes),
-        *_check_lines(boxes, shapes),
-        *_check_thin_lines(page, labels + formulas),
-    ]
-    return list(dict.fromkeys(problems))
+
+def _polylines(items: list[tuple]) -> list[Line]:
+    """PDF の線分・3 次ベジェ曲線列 `items` を折れ線リストへ変換して返す。
+
+    直前の折れ線の終点から 0.01bp 未満の位置で始まる要素は同一の折れ線へ連結する。
+    """
+    polylines = []
+    for kind, *coords in items:
+        if kind == "l":
+            segment_points = list(coords)
+        else:
+            # 3 次ベジェ曲線をパラメーター t = 0/8..8/8 で 8 本の線分へ分割近似する。
+            p0, p1, p2, p3 = coords
+            segment_points = [
+                p0 * (1 - t) ** 3
+                + p1 * (3 * t * (1 - t) ** 2)
+                + p2 * (3 * t * t * (1 - t))
+                + p3 * t**3
+                for t in (step / 8 for step in range(9))
+            ]
+
+        if polylines and abs(polylines[-1][-1] - segment_points[0]) < 0.01:
+            polylines[-1].extend(segment_points[1:])
+        else:
+            polylines.append(segment_points)
+    return polylines
+
+
+def _read_shapes(page: pdfium.PdfPage) -> Shapes:
+    """`page` の描画パスを検査用の `Shapes` へ分類・正規化して返す。
+
+    影や薄すぎる面、線幅 0.9〜3bp の範囲外の線、極淡色の線は除外する。塗りつぶしの三角矢尻は
+    線のみの矢尻と同じ「く」の字の 3 点折れ線へ正規化し、先端のとがった帯 (`chevron`) は
+    とがらせる前の長方形範囲へ戻す。
+    """
+    shapes = Shapes([], [], [], [])
+    for drawing in read_drawings(page):
+        bounding_rect, first_outline = drawing.rect, _polylines(drawing.items)[0]
+        is_filled = "f" in drawing.kind
+
+        # 塗りつぶし矢尻 (先端・左翼・根元・右翼・先端の 5 点、根元が左右の中点) を 3 点の折れ線へ正規化する。
+        if (
+            is_filled
+            and len(first_outline) == 5
+            and abs((first_outline[1] + first_outline[3]) / 2 - first_outline[2]) < 0.1
+        ):
+            tip, left_wing, head_base, right_wing, _ = first_outline
+            for line in shapes.lines:
+                # 矢尻の根元で途切れている軸線を先端まで延長し、線のみの矢尻を持つ矢印と同じ形にそろえる。
+                if abs(line[-1] - head_base) < 1:
+                    line.append(tip)
+            shapes.lines.append([left_wing, tip, right_wing])
+            continue
+
+        # 7 点かつ x 座標が 4 種類の図形を `chevron` 帯とみなし、左右の凹凸の中点をとって元の長方形へ戻す。
+        if (
+            len(first_outline) == 7
+            and len(distinct_xs := sorted({round(point.x, 1) for point in first_outline})) == 4
+        ):
+            bounding_rect = Rect(
+                (distinct_xs[0] + distinct_xs[1]) / 2,
+                bounding_rect.y0,
+                (distinct_xs[2] + distinct_xs[3]) / 2,
+                bounding_rect.y1,
+            )
+
+        # 不透明かつ最小辺 3bp 超の面を `surfaces` へ、幅 0.9〜3bp の濃い線を `lines` へ振り分ける。
+        is_opaque = is_filled and drawing.fill_opacity >= MIN_OPACITY
+        if is_opaque and min(bounding_rect.width, bounding_rect.height) > 3:
+            shapes.surfaces.append(bounding_rect)
+            if min(drawing.fill) > 0.99 and drawing.kind == "f":
+                shapes.white.append(bounding_rect)
+        elif drawing.kind == "s" and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
+            shapes.lines.extend(_polylines(drawing.items))
+            # 末尾が線分である複数要素パスについて、直前要素が曲線 (丸め角) か 30 度超の屈曲
+            # (cos 30° ≒ 0.866 に基づく内積判定 < 0.87) であれば折れ角として記録する。
+            if len(drawing.items) >= 2 and drawing.items[-1][0] == "l":
+                (prev_kind, *_, prev_point, corner), (_, seg_start, seg_end) = drawing.items[-2:]
+                prev_vec, last_vec = corner - prev_point, seg_end - seg_start
+                is_corner = prev_kind == "c" or (
+                    prev_vec.x * last_vec.x + prev_vec.y * last_vec.y
+                    < 0.87 * abs(prev_vec) * abs(last_vec)
+                )
+                if abs(corner - seg_start) <= 0.01 and is_corner:
+                    shapes.bends.append((corner, seg_end))
+    return shapes
+
+
+def _walk(line: Line) -> Iterator[Point]:
+    """折れ線 `line` 上を各辺 1bp 以下の間隔でサンプリングした点を順に生成する。"""
+    for start_point, end_point in pairwise(line):
+        step_count = max(1, math.ceil(abs(end_point - start_point)))
+        for step in range(step_count + 1):
+            yield start_point + (end_point - start_point) * (step / step_count)
+
+
+def _crosses(line: Line, area: Rect) -> bool:
+    """折れ線 `line` 上のいずれかのサンプル点が長方形 `area` の内部を通るかを返す。"""
+    return any(area.contains(point) for point in _walk(line))
 
 
 def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> list[str]:
@@ -163,6 +258,21 @@ def _check_boxes(boxes: list[Box], shapes: Shapes) -> list[str]:
                 "(draw it as a box, or place the card on an area)"
             )
     return problems
+
+
+def _separates(start: Point, end: Point, first_point: Point, second_point: Point) -> bool:
+    """`start` と `end` を通る直線の反対側どうしに `first_point` と `second_point` があるかを返す。
+
+    直線からの距離が 1bp 以内の点は線上とみなし、どちらの側にも属さないものとして False を返す。
+    """
+    direction = end - start
+    length = abs(direction) or 1
+    # 2 次元外積を線分長で割ることで、符号付き距離 (符号は直線の左右、絶対値は距離) を求める。
+    signed_distances = [
+        (direction.x * (point.y - start.y) - direction.y * (point.x - start.x)) / length
+        for point in (first_point, second_point)
+    ]
+    return min(signed_distances) < -1 and max(signed_distances) > 1
 
 
 def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
@@ -258,138 +368,28 @@ def _check_thin_lines(page: pdfium.PdfPage, texts: list[Label]) -> list[str]:
     return problems
 
 
-def _read_texts(page: pdfium.PdfPage) -> tuple[list[Label], list[Label]]:
-    """`page` 上の文字を `(通常文字リスト, 数式リスト)` に分類して返す。空白のみの文字は除外する。"""
-    labels, formulas = [], []
-    for span in read_spans(page):
-        text = span.text.strip()
-        if not text:
-            continue
-        # フォントメトリクスの行高には上下余白が含まれるため、ベースラインと文字サイズから実寸を推定する。
-        # 和文を含む通常文字は数式より上方向の背が高いため 0.8 倍、数式は 0.7 倍、下方向は 0.05 倍とする。
-        baseline_y, font_size = span.origin.y, span.size
-        is_formula = "Math" in span.font
-        ascent_ratio = 0.7 if is_formula else 0.8
-        text_rect = Rect(
-            span.left,
-            baseline_y - ascent_ratio * font_size,
-            span.right,
-            baseline_y + 0.05 * font_size,
+def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
+    """`page` 内の配置の乱れを検査し、英語の警告文を出現順・重複なしのリストで返す。
+
+    問題が検出されない場合は空リストを返す。
+    """
+    # ページから文字と図形を抽出し、文字を含みかつ他の面を内包しない面を箱として特定する。
+    labels, formulas = _read_texts(page)
+    shapes = _read_shapes(page)
+    boxes = []
+    for surface in shapes.surfaces:
+        contained_texts = [text for text, area in labels + formulas if surface.contains(area)]
+        has_nested_surface = any(
+            other != surface and surface.contains(other) for other in shapes.surfaces
         )
-        (formulas if is_formula else labels).append(Label(text, text_rect))
-    return labels, formulas
+        if contained_texts and not has_nested_surface:
+            boxes.append(Box(contained_texts[0], surface))
 
-
-def _read_shapes(page: pdfium.PdfPage) -> Shapes:
-    """`page` の描画パスを検査用の `Shapes` へ分類・正規化して返す。
-
-    影や薄すぎる面、線幅 0.9〜3bp の範囲外の線、極淡色の線は除外する。塗りつぶしの三角矢尻は
-    線のみの矢尻と同じ「く」の字の 3 点折れ線へ正規化し、先端のとがった帯 (`chevron`) は
-    とがらせる前の長方形範囲へ戻す。
-    """
-    shapes = Shapes([], [], [], [])
-    for drawing in read_drawings(page):
-        bounding_rect, first_outline = drawing.rect, _polylines(drawing.items)[0]
-        is_filled = "f" in drawing.kind
-
-        # 塗りつぶし矢尻 (先端・左翼・根元・右翼・先端の 5 点、根元が左右の中点) を 3 点の折れ線へ正規化する。
-        if (
-            is_filled
-            and len(first_outline) == 5
-            and abs((first_outline[1] + first_outline[3]) / 2 - first_outline[2]) < 0.1
-        ):
-            tip, left_wing, head_base, right_wing, _ = first_outline
-            for line in shapes.lines:
-                # 矢尻の根元で途切れている軸線を先端まで延長し、線のみの矢尻を持つ矢印と同じ形にそろえる。
-                if abs(line[-1] - head_base) < 1:
-                    line.append(tip)
-            shapes.lines.append([left_wing, tip, right_wing])
-            continue
-
-        # 7 点かつ x 座標が 4 種類の図形を `chevron` 帯とみなし、左右の凹凸の中点をとって元の長方形へ戻す。
-        if (
-            len(first_outline) == 7
-            and len(distinct_xs := sorted({round(point.x, 1) for point in first_outline})) == 4
-        ):
-            bounding_rect = Rect(
-                (distinct_xs[0] + distinct_xs[1]) / 2,
-                bounding_rect.y0,
-                (distinct_xs[2] + distinct_xs[3]) / 2,
-                bounding_rect.y1,
-            )
-
-        # 不透明かつ最小辺 3bp 超の面を `surfaces` へ、幅 0.9〜3bp の濃い線を `lines` へ振り分ける。
-        is_opaque = is_filled and drawing.fill_opacity >= MIN_OPACITY
-        if is_opaque and min(bounding_rect.width, bounding_rect.height) > 3:
-            shapes.surfaces.append(bounding_rect)
-            if min(drawing.fill) > 0.99 and drawing.kind == "f":
-                shapes.white.append(bounding_rect)
-        elif drawing.kind == "s" and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
-            shapes.lines.extend(_polylines(drawing.items))
-            # 末尾が線分である複数要素パスについて、直前要素が曲線 (丸め角) か 30 度超の屈曲
-            # (cos 30° ≒ 0.866 に基づく内積判定 < 0.87) であれば折れ角として記録する。
-            if len(drawing.items) >= 2 and drawing.items[-1][0] == "l":
-                (prev_kind, *_, prev_point, corner), (_, seg_start, seg_end) = drawing.items[-2:]
-                prev_vec, last_vec = corner - prev_point, seg_end - seg_start
-                is_corner = prev_kind == "c" or (
-                    prev_vec.x * last_vec.x + prev_vec.y * last_vec.y
-                    < 0.87 * abs(prev_vec) * abs(last_vec)
-                )
-                if abs(corner - seg_start) <= 0.01 and is_corner:
-                    shapes.bends.append((corner, seg_end))
-    return shapes
-
-
-def _polylines(items: list[tuple]) -> list[Line]:
-    """PDF の線分・3 次ベジェ曲線列 `items` を折れ線リストへ変換して返す。
-
-    直前の折れ線の終点から 0.01bp 未満の位置で始まる要素は同一の折れ線へ連結する。
-    """
-    polylines = []
-    for kind, *coords in items:
-        if kind == "l":
-            segment_points = list(coords)
-        else:
-            # 3 次ベジェ曲線をパラメーター t = 0/8..8/8 で 8 本の線分へ分割近似する。
-            p0, p1, p2, p3 = coords
-            segment_points = [
-                p0 * (1 - t) ** 3
-                + p1 * (3 * t * (1 - t) ** 2)
-                + p2 * (3 * t * t * (1 - t))
-                + p3 * t**3
-                for t in (step / 8 for step in range(9))
-            ]
-
-        if polylines and abs(polylines[-1][-1] - segment_points[0]) < 0.01:
-            polylines[-1].extend(segment_points[1:])
-        else:
-            polylines.append(segment_points)
-    return polylines
-
-
-def _walk(line: Line) -> Iterator[Point]:
-    """折れ線 `line` 上を各辺 1bp 以下の間隔でサンプリングした点を順に生成する。"""
-    for start_point, end_point in pairwise(line):
-        step_count = max(1, math.ceil(abs(end_point - start_point)))
-        for step in range(step_count + 1):
-            yield start_point + (end_point - start_point) * (step / step_count)
-
-
-def _crosses(line: Line, area: Rect) -> bool:
-    """折れ線 `line` 上のいずれかのサンプル点が長方形 `area` の内部を通るかを返す。"""
-    return any(area.contains(point) for point in _walk(line))
-
-
-def _separates(start: Point, end: Point, first_point: Point, second_point: Point) -> bool:
-    """`start` と `end` を通る直線の反対側どうしに `first_point` と `second_point` があるかを返す。
-
-    直線からの距離が 1bp 以内の点は線上とみなし、どちらの側にも属さないものとして False を返す。
-    """
-    direction = end - start
-    length = abs(direction) or 1
-    # 2 次元外積を線分長で割ることで、符号付き距離 (符号は直線の左右、絶対値は距離) を求める。
-    signed_distances = [
-        (direction.x * (point.y - start.y) - direction.y * (point.x - start.x)) / length
-        for point in (first_point, second_point)
+    # テキスト・箱・線・細線の 4 観点で検査し、重複を除いて返す。
+    problems = [
+        *_check_texts(labels, formulas, shapes),
+        *_check_boxes(boxes, shapes),
+        *_check_lines(boxes, shapes),
+        *_check_thin_lines(page, labels + formulas),
     ]
-    return min(signed_distances) < -1 and max(signed_distances) > 1
+    return list(dict.fromkeys(problems))

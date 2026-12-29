@@ -145,6 +145,71 @@ class Drawing(NamedTuple):
 # ======== 文字の抽出 ========
 
 
+def _read_chars(text_page: fpdf.FPDF_TEXTPAGE) -> Iterator[tuple[int, str]]:
+    """`text_page` から `(文字インデックス, 文字)` を順に生成する。
+
+    PDFium は UTF-16 コード単位で文字を返すため、上位・下位サロゲートの組は 1 文字へ合成して
+    上位サロゲートのインデックスで返し、孤立サロゲートは置換文字 (U+FFFD) へ置き換える。
+    """
+    char_count = fpdf.FPDFText_CountChars(text_page)
+    char_index = 0
+    while char_index < char_count:
+        code_unit = fpdf.FPDFText_GetUnicode(text_page, char_index)
+        low_surrogate = (
+            fpdf.FPDFText_GetUnicode(text_page, char_index + 1)
+            if char_index + 1 < char_count
+            else 0
+        )
+        # UTF-16 の上位サロゲート (0xD800〜0xDBFF) と下位サロゲート (0xDC00〜0xDFFF) を合成する。
+        if 0xD800 <= code_unit < 0xDC00 and 0xDC00 <= low_surrogate < 0xE000:
+            yield (
+                char_index,
+                chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_surrogate - 0xDC00)),
+            )
+            char_index += 2
+        else:
+            yield (
+                char_index,
+                chr(code_unit) if not 0xD800 <= code_unit < 0xE000 else "\N{REPLACEMENT CHARACTER}",
+            )
+            char_index += 1
+
+
+def _rgba(getter: Callable[..., int], *args: object) -> tuple[int, ...] | None:
+    """PDFium の色取得関数 `getter` を呼び出し、0〜255 の `(R, G, B, A)` タプルを返す。失敗時は None。"""
+    channels = [ctypes.c_uint() for _ in range(4)]
+    if not getter(*args, *map(ctypes.byref, channels)):
+        return None
+    return tuple(channel.value for channel in channels)
+
+
+def _char_style(
+    text_page: fpdf.FPDF_TEXTPAGE, index: int, page_height: float
+) -> tuple[str, float, tuple[int, ...], Point, float, float]:
+    """`index` 番目の文字の `(フォント名, サイズ, RGBA, ベースライン原点, 左端 x, 右端 x)` を返す。
+
+    色が取得できない場合は不透明な黒 `(0, 0, 0, 255)` として扱う。
+    """
+    font_name_buf = ctypes.create_string_buffer(256)
+    fpdf.FPDFText_GetFontInfo(text_page, index, font_name_buf, len(font_name_buf), None)
+    font_size = fpdf.FPDFText_GetFontSize(text_page, index)
+    color = _rgba(fpdf.FPDFText_GetFillColor, text_page, index) or (0, 0, 0, 255)
+    origin_x, origin_y = ctypes.c_double(), ctypes.c_double()
+    fpdf.FPDFText_GetCharOrigin(text_page, index, ctypes.byref(origin_x), ctypes.byref(origin_y))
+    char_box = fpdf.FS_RECTF()
+    fpdf.FPDFText_GetLooseCharBox(text_page, index, ctypes.byref(char_box))
+    # PDF の左下原点 y をページ高さから引き、左上原点へ変換する。
+    origin = Point(origin_x.value, page_height - origin_y.value)
+    return (
+        font_name_buf.value.decode(errors="replace"),
+        font_size,
+        color,
+        origin,
+        char_box.left,
+        char_box.right,
+    )
+
+
 def read_spans(page: pdfium.PdfPage) -> list[Span]:
     """`page` 上の文字を同一書式・同一行の `Span` にまとめて PDF の記述順で返す。
 
@@ -195,90 +260,46 @@ def read_spans(page: pdfium.PdfPage) -> list[Span]:
         fpdf.FPDFText_ClosePage(text_page)
 
 
-def _read_chars(text_page: fpdf.FPDF_TEXTPAGE) -> Iterator[tuple[int, str]]:
-    """`text_page` から `(文字インデックス, 文字)` を順に生成する。
-
-    PDFium は UTF-16 コード単位で文字を返すため、上位・下位サロゲートの組は 1 文字へ合成して
-    上位サロゲートのインデックスで返し、孤立サロゲートは置換文字 (U+FFFD) へ置き換える。
-    """
-    char_count = fpdf.FPDFText_CountChars(text_page)
-    char_index = 0
-    while char_index < char_count:
-        code_unit = fpdf.FPDFText_GetUnicode(text_page, char_index)
-        low_surrogate = (
-            fpdf.FPDFText_GetUnicode(text_page, char_index + 1)
-            if char_index + 1 < char_count
-            else 0
-        )
-        # UTF-16 の上位サロゲート (0xD800〜0xDBFF) と下位サロゲート (0xDC00〜0xDFFF) を合成する。
-        if 0xD800 <= code_unit < 0xDC00 and 0xDC00 <= low_surrogate < 0xE000:
-            yield (
-                char_index,
-                chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_surrogate - 0xDC00)),
-            )
-            char_index += 2
-        else:
-            yield (
-                char_index,
-                chr(code_unit) if not 0xD800 <= code_unit < 0xE000 else "\N{REPLACEMENT CHARACTER}",
-            )
-            char_index += 1
-
-
-def _char_style(
-    text_page: fpdf.FPDF_TEXTPAGE, index: int, page_height: float
-) -> tuple[str, float, tuple[int, ...], Point, float, float]:
-    """`index` 番目の文字の `(フォント名, サイズ, RGBA, ベースライン原点, 左端 x, 右端 x)` を返す。
-
-    色が取得できない場合は不透明な黒 `(0, 0, 0, 255)` として扱う。
-    """
-    font_name_buf = ctypes.create_string_buffer(256)
-    fpdf.FPDFText_GetFontInfo(text_page, index, font_name_buf, len(font_name_buf), None)
-    font_size = fpdf.FPDFText_GetFontSize(text_page, index)
-    color = _rgba(fpdf.FPDFText_GetFillColor, text_page, index) or (0, 0, 0, 255)
-    origin_x, origin_y = ctypes.c_double(), ctypes.c_double()
-    fpdf.FPDFText_GetCharOrigin(text_page, index, ctypes.byref(origin_x), ctypes.byref(origin_y))
-    char_box = fpdf.FS_RECTF()
-    fpdf.FPDFText_GetLooseCharBox(text_page, index, ctypes.byref(char_box))
-    # PDF の左下原点 y をページ高さから引き、左上原点へ変換する。
-    origin = Point(origin_x.value, page_height - origin_y.value)
-    return (
-        font_name_buf.value.decode(errors="replace"),
-        font_size,
-        color,
-        origin,
-        char_box.left,
-        char_box.right,
-    )
-
-
-def _rgba(getter: Callable[..., int], *args: object) -> tuple[int, ...] | None:
-    """PDFium の色取得関数 `getter` を呼び出し、0〜255 の `(R, G, B, A)` タプルを返す。失敗時は None。"""
-    channels = [ctypes.c_uint() for _ in range(4)]
-    if not getter(*args, *map(ctypes.byref, channels)):
-        return None
-    return tuple(channel.value for channel in channels)
-
-
 # ======== 図形の抽出 ========
 
 
-def read_drawings(page: pdfium.PdfPage) -> list[Drawing]:
-    """`page` 上のパスオブジェクトのうち塗りまたは線を持つものを描画順の `Drawing` リストで返す。
+def _path_items(
+    path_obj: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
+) -> list[tuple]:
+    """`path_obj` のセグメント列をページ座標系の線分・3 次ベジェ曲線タプルのリストへ変換して返す。
 
-    Form XObject の内部に入れ子になったパスも展開し、外側の変換行列を合成してページ座標へ直す。
+    閉じフラグが立っているセグメントでは、現在位置とサブパス始点が 1e-6bp 超離れていれば
+    始点へ戻る線分を追加する。
     """
-    drawings = []
-    for path_obj in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
-        # フォーム内のパス座標をページ座標へ写すため、内側から外側へ変換行列を順に掛け合わせる。
-        matrix = path_obj.get_matrix()
-        parent_form = path_obj.container
-        while parent_form:
-            matrix = matrix.multiply(parent_form.get_matrix())
-            parent_form = parent_form.container
-        if drawing := _read_path(path_obj, matrix, page.get_height()):
-            drawings.append(drawing)
-    return drawings
+    items: list[tuple] = []
+    subpath_start = current_point = Point(0, 0)
+    bezier_points: list[Point] = []
+    for segment_index in range(fpdf.FPDFPath_CountSegments(path_obj)):
+        segment = fpdf.FPDFPath_GetPathSegment(path_obj, segment_index)
+        raw_x, raw_y = ctypes.c_float(), ctypes.c_float()
+        fpdf.FPDFPathSegment_GetPoint(segment, ctypes.byref(raw_x), ctypes.byref(raw_y))
+        # 変換行列でページ座標へ写した後、y 軸を反転して左上原点へそろえる。
+        page_x, page_y = matrix.on_point(raw_x.value, raw_y.value)
+        point = Point(page_x, page_height - page_y)
+        segment_type = fpdf.FPDFPathSegment_GetType(segment)
+        if segment_type == fpdf.FPDF_SEGMENT_MOVETO:
+            subpath_start = current_point = point
+            continue
+        if segment_type == fpdf.FPDF_SEGMENT_BEZIERTO:
+            # PDFium では 3 次ベジェ曲線が制御点 2 個と終点 1 個の連続 3 セグメントとして格納される。
+            bezier_points.append(point)
+            if len(bezier_points) < 3:
+                continue
+            items.append(("c", current_point, *bezier_points))
+            bezier_points = []
+        else:
+            items.append(("l", current_point, point))
+        current_point = point
+        if fpdf.FPDFPathSegment_GetClose(segment):
+            if abs(current_point - subpath_start) > 1e-6:
+                items.append(("l", current_point, subpath_start))
+            current_point = subpath_start
+    return items
 
 
 def _read_path(
@@ -322,40 +343,19 @@ def _read_path(
     )
 
 
-def _path_items(
-    path_obj: pdfium.PdfObject, matrix: pdfium.PdfMatrix, page_height: float
-) -> list[tuple]:
-    """`path_obj` のセグメント列をページ座標系の線分・3 次ベジェ曲線タプルのリストへ変換して返す。
+def read_drawings(page: pdfium.PdfPage) -> list[Drawing]:
+    """`page` 上のパスオブジェクトのうち塗りまたは線を持つものを描画順の `Drawing` リストで返す。
 
-    閉じフラグが立っているセグメントでは、現在位置とサブパス始点が 1e-6bp 超離れていれば
-    始点へ戻る線分を追加する。
+    Form XObject の内部に入れ子になったパスも展開し、外側の変換行列を合成してページ座標へ直す。
     """
-    items: list[tuple] = []
-    subpath_start = current_point = Point(0, 0)
-    bezier_points: list[Point] = []
-    for segment_index in range(fpdf.FPDFPath_CountSegments(path_obj)):
-        segment = fpdf.FPDFPath_GetPathSegment(path_obj, segment_index)
-        raw_x, raw_y = ctypes.c_float(), ctypes.c_float()
-        fpdf.FPDFPathSegment_GetPoint(segment, ctypes.byref(raw_x), ctypes.byref(raw_y))
-        # 変換行列でページ座標へ写した後、y 軸を反転して左上原点へそろえる。
-        page_x, page_y = matrix.on_point(raw_x.value, raw_y.value)
-        point = Point(page_x, page_height - page_y)
-        segment_type = fpdf.FPDFPathSegment_GetType(segment)
-        if segment_type == fpdf.FPDF_SEGMENT_MOVETO:
-            subpath_start = current_point = point
-            continue
-        if segment_type == fpdf.FPDF_SEGMENT_BEZIERTO:
-            # PDFium では 3 次ベジェ曲線が制御点 2 個と終点 1 個の連続 3 セグメントとして格納される。
-            bezier_points.append(point)
-            if len(bezier_points) < 3:
-                continue
-            items.append(("c", current_point, *bezier_points))
-            bezier_points = []
-        else:
-            items.append(("l", current_point, point))
-        current_point = point
-        if fpdf.FPDFPathSegment_GetClose(segment):
-            if abs(current_point - subpath_start) > 1e-6:
-                items.append(("l", current_point, subpath_start))
-            current_point = subpath_start
-    return items
+    drawings = []
+    for path_obj in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
+        # フォーム内のパス座標をページ座標へ写すため、内側から外側へ変換行列を順に掛け合わせる。
+        matrix = path_obj.get_matrix()
+        parent_form = path_obj.container
+        while parent_form:
+            matrix = matrix.multiply(parent_form.get_matrix())
+            parent_form = parent_form.container
+        if drawing := _read_path(path_obj, matrix, page.get_height()):
+            drawings.append(drawing)
+    return drawings
