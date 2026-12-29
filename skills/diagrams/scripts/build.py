@@ -131,31 +131,11 @@ def container_command(source_path: Path, image_id: str) -> list[str]:
     return command
 
 
-def find_error(log_text: str) -> str:
-    """LaTeX のログ全文 `log_text` から最初のエラー箇所を抽出して返す。
-
-    該当箇所が見つからない場合は、位置収束失敗の案内またはログ末尾の最大 2000 文字を返す。
-    """
-    # 行頭の `! ` または `ファイル名:行番号: ` から始まるエラー行と、直後の原因コンテキスト最大 8 行を抽出する。
-    match = re.search(r"^(?:!|\S+:\d+:) .*(?:\n.*){0,8}", log_text, re.MULTILINE)
-    if match:
-        # 抽出範囲に LaTeX のメモリー統計行が紛れ込んだ場合はそれ以降を切り捨てる。
-        return match[0].split("\nHere is how much")[0].rstrip()
-
-    # 相互参照の位置が収束せず latexmk が上限回数で停止した場合はエラー行が出ないため専用案内を返す。
-    if "Rerun to get" in log_text:
-        return (
-            "the positions keep moving. "
-            "Something visible probably points at a \\term that is hidden in that step"
-        )
-    return log_text[-2000:]
-
-
 def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、同じディレクトリーに置いた PDF のパスを返す。
 
     中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。フォントにない文字がある場合は
-    警告を標準エラー出力へ表示して処理を継続する。コンテナ起動や組版に失敗した場合はエラー内容を
+    警告を標準エラー出力へ表示して処理を継続する。コンテナ起動や組版に失敗した場合はログの末尾を
     表示して終了する。
     """
     # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
@@ -166,19 +146,15 @@ def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     command = container_command(source_path, image_id)
     command += ["latexmk", "-lualatex", "-silent", "-interaction=nonstopmode", "-halt-on-error"]
     command += ["-file-line-error", f"-outdir={build_dir}", source_path.name]
-    # 終了コードに応じてコンテナ起動失敗と LaTeX エラーを切り分けるため check=False とする。
+    # 失敗時は LaTeX のログを表示して終了させるため check=False とする。
     result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
-    # 125〜127 は podman の仕様上、LaTeX ではなくコンテナ自体の起動失敗を示す終了コード。
-    if result.returncode in (125, 126, 127):
-        sys.exit(f"error: failed to run the container\n{result.stderr}")
-
     # LaTeX 起動前に失敗した場合は .log が生成されないため、latexmk の標準出力・標準エラー出力を使う。
     log_path = build_dir / f"{source_path.stem}.log"
     log_text = (
         log_path.read_text(errors="replace") if log_path.exists() else result.stdout + result.stderr
     )
     if result.returncode:
-        sys.exit(f"error: {find_error(log_text)}\n(full log: {log_path})")
+        sys.exit(f"error: failed to typeset\n{log_text[-2000:]}\n(full log: {log_path})")
     for line in sorted(set(re.findall(r"Missing character: .*", log_text))):
         print(f"warning: {line}", file=sys.stderr)
 

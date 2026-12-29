@@ -16,29 +16,15 @@ import runpy
 import shutil
 import subprocess
 import sys
-import traceback
 from pathlib import Path
 
 import figstyle  # noqa: F401  # 読み込むだけで matplotlib の既定デザインを適用する
 import matplotlib.pyplot as plt
 import pypdfium2 as pdfium
 from layout_check import find_layout_problems
-from matplotlib.backends.backend_pgf import LatexError, _get_preamble
+from matplotlib.backends.backend_pgf import _get_preamble
 from matplotlib.figure import Figure
 from preview import write_previews
-
-# このスキルのルートディレクトリー。scripts/ の 1 つ上の階層に位置する。
-SKILL_DIR = Path(__file__).resolve().parent.parent
-# トレースバック表示から除外するファイルパスの接頭辞。
-# スキル内部コード、コンテナ内の Python 環境 (/opt)、システム領域 (/usr)、仮想ファイル名 ("<") を
-# 除き、利用者が修正すべき箇所のみを表示する。
-HIDDEN_TRACEBACK_PREFIXES = (
-    f"{SKILL_DIR / 'scripts'}/",
-    f"{SKILL_DIR / 'style'}/",
-    "/opt",
-    "/usr",
-    "<",
-)
 
 
 def run_program(source_path: Path) -> list[Figure]:
@@ -60,28 +46,13 @@ def run_program(source_path: Path) -> list[Figure]:
     return [plt.figure(figure_number) for figure_number in plt.get_fignums()]
 
 
-def find_latex_error(output: str) -> str:
-    """LaTeX の標準出力から最初のエラー箇所を抽出して返す。
-
-    該当箇所が見つからない場合は、出力末尾の最大 1500 文字をそのまま返す。
-    """
-    # 行頭の `! ` から始まり、次の `\typeout`、ノードメモリー使用量行、または致命的終了行の直前までを
-    # 最短一致で取得する。
-    match = re.search(
-        r"^! .*?(?=\n\s*(?:\\typeout|\d+ words of node|!  ==>))",
-        output,
-        re.MULTILINE | re.DOTALL,
-    )
-    return match[0] if match else output[-1500:]
-
-
 def typeset(figures: list[Figure], build_dir: Path) -> Path:
     """`figures` の全図を 1 図 1 ページの単一 PDF にまとめて `build_dir` へ出力し、そのパスを返す。
 
     各図を .pgf として書き出し、それらを読み込む 1 本の TeX ソースを LuaLaTeX で PDF に変換する。
     中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。LaTeX の起動を 1 回に集約して
     処理時間を短縮する。フォントに存在しない文字が検出された場合は警告を標準エラー出力へ表示して
-    処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出したエラー内容とログの場所を表示して終了する。
+    処理を継続する。LuaLaTeX の組版が失敗した場合は、LaTeX の出力の末尾とログの場所を表示して終了する。
     """
     # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
     # 初回実行時は存在しないため、削除時の不在エラーは無視する。
@@ -114,7 +85,7 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     )
 
     # 長い警告行がログの途中で折り返されて抽出漏れしないよう max_print_line を 1000 に設定する。
-    # 組版失敗時は自前のエラー抽出で終了させるため check=False とする。
+    # 組版失敗時は LaTeX の出力を表示して終了させるため check=False とする。
     result = subprocess.run(
         [
             "lualatex",
@@ -132,7 +103,7 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     )
     log_path = tex_path.with_suffix(".log")
     if result.returncode:
-        sys.exit(f"error: LaTeX failed\n{find_latex_error(result.stdout)}\n(full log: {log_path})")
+        sys.exit(f"error: LaTeX failed\n{result.stdout[-1500:]}\n(full log: {log_path})")
 
     # ログから欠落文字の警告を重複除去して抽出し、標準エラー出力へ通知する。
     log_text = log_path.read_text(errors="replace")
@@ -141,36 +112,11 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     return tex_path.with_suffix(".pdf")
 
 
-def describe_error(error: Exception) -> str:
-    """グラフプログラムの実行中または組版中に発生した例外を、原因箇所を示す説明文へ整形して返す。
-
-    LaTeX の文字寸法計測で失敗した場合は組版できなかった文字列と LaTeX のエラー内容を返し、
-    それ以外の例外ではスキル内部とライブラリーのフレームを除いたトレースバックを添える。
-    """
-    # 文字寸法計測時の LatexError は、matplotlib が例外 1 行目の `\def%{\%}` の直後に
-    # 対象文字列を埋め込む仕様を利用して、組版に失敗した文字列を取り出す。
-    cause = error.__cause__
-    if isinstance(cause, LatexError):
-        match = re.search(r"\\def%\{\\%\}(.*)\}$", str(error).splitlines()[0])
-        failed_text = match[1] if match else "a text"
-        return (
-            f"error: LaTeX could not typeset {failed_text}\n{find_latex_error(cause.latex_output)}"
-        )
-
-    # スキルやライブラリーのフレームを除き、利用者のコードに該当する行のみを連結する。
-    user_frames = [
-        frame
-        for frame in traceback.extract_tb(error.__traceback__)
-        if not frame.filename.startswith(HIDDEN_TRACEBACK_PREFIXES)
-    ]
-    return f"error: {type(error).__name__}: {error}\n{''.join(traceback.format_list(user_frames))}".rstrip()
-
-
 def main() -> None:
     """引数を解析し、グラフの実行・組版・配置検査・PDF/SVG/PNG の書き出しを行う。
 
-    図が 1 つも生成されなかった場合や、プログラム実行・LaTeX 組版で例外が発生した場合は、
-    利用者が原因を特定できるメッセージを表示して非 0 で終了する。
+    図が 1 つも生成されなかった場合は、エラーを表示して非 0 で終了する。プログラムの実行中や組版中に
+    発生した例外は捕捉せず、Python の標準のトレースバックを表示して終了する。
     """
     # build.py から渡された引数を解析する。
     parser = argparse.ArgumentParser()
@@ -189,15 +135,11 @@ def main() -> None:
         (cache_dir / ".gitignore").write_text("*\n")
 
     # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
-    # ここで発生する例外は利用者のプログラムに起因するため、すべて捕捉して整形表示する。
-    try:
-        figures = run_program(args.source)
-        if not figures:
-            sys.exit("error: the script made no figure")
-        combined_pdf = typeset(figures, work_dir / "build")
-        figure_problems = [find_layout_problems(figure) for figure in figures]
-    except Exception as error:  # noqa: BLE001
-        sys.exit(describe_error(error))
+    figures = run_program(args.source)
+    if not figures:
+        sys.exit("error: the script made no figure")
+    combined_pdf = typeset(figures, work_dir / "build")
+    figure_problems = [find_layout_problems(figure) for figure in figures]
 
     # 図が複数ある場合はソース名の末尾に図のラベルまたは 1 始まりの連番を付与する。
     figure_stems = [args.source.stem]
