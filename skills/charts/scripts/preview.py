@@ -5,7 +5,6 @@
 ページを知らせる文を返す。
 """
 
-import io
 import math
 from pathlib import Path
 
@@ -78,46 +77,29 @@ def write_previews(
 
     `names` は各ページの名前 (拡張子を除いたファイル名) で、`document` のページ数と同じ長さを持つ必要がある。
     `scale` は 1/72 インチ (1bp) あたりの画素数を表す描画倍率、`font` は一覧シートの見出しに
-    使用するフォントファイルのパスである。内容が前回と一致するページはファイルを上書きせず、
-    今回生成されなかった `output_dir` 内の既存 `.png` は前回の残りとして削除する。
+    使用するフォントファイルのパスである。今回生成されなかった `output_dir` 内の既存 `.png` は
+    前回の残りとして削除する。
     """
-    # 各ページを PNG に変換し、前回とバイト列が異なるページのみを書き換えて変更番号を記録する。
-    changed_indices: list[int] = []
+    # 各ページを PNG に変換し、削除してはならない今回のファイルとして記録する。
     written_paths: set[Path] = set()
-    for page_index, (page, name) in enumerate(zip(document, names, strict=True)):
+    for page, name in zip(document, names, strict=True):
         image_path = output_dir / f"{name}.png"
-        png_buffer = io.BytesIO()
-        page.render(scale=scale).to_pil().save(png_buffer, "PNG")
-        png_bytes = png_buffer.getvalue()
-        if not image_path.exists() or image_path.read_bytes() != png_bytes:
-            image_path.write_bytes(png_bytes)
-            changed_indices.append(page_index)
+        page.render(scale=scale).to_pil().save(image_path)
         written_paths.add(image_path)
 
-    # 1 ページのみなら個別画像のパスを返し、複数ページなら変更一覧とシート画像も生成して案内する。
+    # 1 ページのみなら個別画像のパスを返し、複数ページならシート画像も生成して案内する。
     if len(names) == 1:
-        messages = [
-            f"preview: {output_dir / names[0]}.png" + ("" if changed_indices else " (unchanged)")
-        ]
+        messages = [f"preview: {output_dir / names[0]}.png"]
     else:
-        # 全ページ変更または変更なしの場合は個別のページ名を列挙せず要約表現にまとめる。
-        if len(changed_indices) in (0, len(names)):
-            change_summary = "all pages" if changed_indices else "nothing"
-        else:
-            change_summary = ", ".join(names[index] for index in changed_indices)
-        messages = [
-            f"previews: {output_dir / names[0]}.png ... {names[-1]}.png",
-            f"changed since the last build: {change_summary}",
-        ]
+        messages = [f"previews: {output_dir / names[0]}.png ... {names[-1]}.png"]
         for start_index in range(0, len(names), PAGES_PER_SHEET):
             page_range = range(start_index, min(start_index + PAGES_PER_SHEET, len(names)))
             sheet_path = output_dir / f"overview-{start_index // PAGES_PER_SHEET + 1}.png"
             _draw_sheet(document, names, page_range, font).save(sheet_path)
             written_paths.add(sheet_path)
-            if set(page_range) & set(changed_indices):
-                messages.append(
-                    f"overview: {sheet_path} ({names[page_range[0]]} ... {names[page_range[-1]]})"
-                )
+            messages.append(
+                f"overview: {sheet_path} ({names[page_range[0]]} ... {names[page_range[-1]]})"
+            )
 
     # ページ数の減少や名前変更により不要となった前回の PNG ファイルを削除する。
     for stale_path in set(output_dir.glob("*.png")) - written_paths:
