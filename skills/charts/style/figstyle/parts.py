@@ -86,6 +86,12 @@ def _spread(positions: Iterable[float], gap: float) -> np.ndarray:
     return spaced[np.argsort(sort_order)]
 
 
+def _guide_side(line: Line2D) -> str | None:
+    """`axhline` なら "right"、`axvline` なら "top"、通常の線なら None を返す。"""
+    uses_data = line.get_transform().contains_branch_seperately(line.axes.transData)
+    return {(False, True): "right", (True, False): "top"}.get(uses_data)
+
+
 def _last_point(line: Line2D) -> Any:
     """`line` 上の点のうち軸の表示範囲内に含まれる最後の点の座標 `(x, y)` を返す。
 
@@ -93,7 +99,7 @@ def _last_point(line: Line2D) -> Any:
     存在しない場合は、データ列の最後の点を返す。
     """
     # 基準線 (`axhline` / `axvline`) はデータ配列が軸比率座標のため、軸の現在範囲から端点を直接求める。
-    label_side = getattr(line, "_end", None)
+    label_side = _guide_side(line)
     if label_side == "right":
         return line.axes.get_xlim()[1], line.get_ydata()[0]
     if label_side == "top":
@@ -172,7 +178,7 @@ def name_lines(ax: Axes, gap: float = 10) -> list[Annotation]:
     """
     # matplotlib はラベル未指定の線へ `_` 始まりの内部名を自動付与するため、それらを除外する。
     labeled_lines = [line for line in ax.get_lines() if not line.get_label().startswith("_")]
-    vertical_lines = [line for line in labeled_lines if getattr(line, "_end", "") == "top"]
+    vertical_lines = [line for line in labeled_lines if _guide_side(line) == "top"]
     horizontal_lines = [line for line in labeled_lines if line not in vertical_lines]
     return _name_right(ax, horizontal_lines, gap) + [_name_top(ax, line) for line in vertical_lines]
 

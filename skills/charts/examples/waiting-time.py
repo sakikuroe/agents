@@ -3,6 +3,7 @@
 import matplotlib.pyplot as plt
 import numpy as np
 from figstyle import label, name_lines
+from matplotlib.ticker import MultipleLocator
 
 
 def separate(utilization: np.ndarray | float) -> np.ndarray | float:
@@ -26,11 +27,11 @@ fig, ax = plt.subplots()
 utilization = np.linspace(0, 0.9, 200)
 
 ax.plot(utilization, separate(utilization), color="gray-400", label="窓口ごとに並ぶ")
-ax.plot(0.8, separate(0.8), "o", color="gray-400")
+ax.plot(0.8, separate(0.8), "o", color="gray-400", markeredgecolor="white", markeredgewidth=0.75)
 label(ax, f"{separate(0.8):.1f}", (0.8, separate(0.8)), "above left", "gray-600")
 
 ax.plot(utilization, single(utilization), color="blue", label="1 列に並ぶ")
-ax.plot(0.8, single(0.8), "o", color="blue")
+ax.plot(0.8, single(0.8), "o", color="blue", markeredgecolor="white", markeredgewidth=0.75)
 label(ax, f"{single(0.8):.1f}", (0.8, single(0.8)), "below right", "blue")
 
 name_lines(ax)
@@ -39,6 +40,15 @@ ax.set(
     xlim=(0, 0.9),
     ylim=(0, 10),
     xlabel="窓口が対応中の時間の割合",
-    ylabel="平均の待ち時間 (対応 1 回分 = 1)",
 )
+ax.annotate(
+    "平均の待ち時間 (対応 1 回分 = 1)",
+    (0, 1),
+    (-28, 14),
+    xycoords="axes fraction",
+    textcoords="offset points",
+    fontsize=11,
+)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
+ax.yaxis.set_major_locator(MultipleLocator(2))
 ax.xaxis.set_major_formatter("{x:.0%}")

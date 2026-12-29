@@ -19,14 +19,9 @@
 パッケージは次のモジュールで構成する。
 
     theme     色・テーマ定義と rcParams による既定の見た目
-    text      複数行文字列の行送り調整
-    axes      軸の範囲・目盛り・軸線・軸ラベル・タイトル
-    marks     線・棒・面・凡例・カラーバーの既定値と仕上げ
     parts     利用者が直接呼び出す補助部品
-    _patch    matplotlib の既存メソッドへ既定値と後処理を追加する仕組み
 """
 
-from . import axes, marks, text  # noqa: F401  # 読み込み時の副作用で matplotlib の挙動を変更する
 from .parts import arrow, cell_label, donut, label, name_lines, plane, table
 from .theme import GRAYS, HUES, THEMES, use
 

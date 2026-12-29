@@ -29,7 +29,25 @@ fig, axes = plt.subplots(1, 3, figsize=(9.6, 2.8), sharex=True, sharey=True)
 for ax, step_size in zip(axes, (0.02, 0.15, 0.21)):
     ax.contourf(grid_x, grid_y, surface_height, contour_levels, cmap="sequential_r")
     ax.contour(grid_x, grid_y, surface_height, contour_levels, colors="white", linewidths=0.75)
-    ax.plot(*descend(start_point, step_size, 10), "o-", color="gray-700")
-    ax.set(title=rf"$\eta = {step_size}$", xlabel="$w_1$")
-axes[0].set_ylabel("$w_2$")
+    ax.plot(
+        *descend(start_point, step_size, 10),
+        "o-",
+        color="gray-700",
+        markeredgecolor="white",
+        markeredgewidth=0.75,
+        clip_on=False,
+    )
+    ax.set_title(rf"$\eta = {step_size}$", pad=32)
+    ax.set(xlabel="$w_1$", xticks=range(-4, 5, 2), yticks=range(-3, 4))
+    ax.spines[:].set_visible(False)
+    ax.tick_params(length=0, pad=8)
+    ax.grid(False)
+axes[0].annotate(
+    "$w_2$",
+    (0, 1),
+    (-20, 14),
+    xycoords="axes fraction",
+    textcoords="offset points",
+    fontsize=11,
+)
 label(axes[0], "始点", start_point, "above", "gray-900")

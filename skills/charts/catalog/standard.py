@@ -9,6 +9,7 @@ import matplotlib.pyplot as plt
 import numpy as np
 from figstyle import GRAYS, HUES, arrow, cell_label, donut, label, name_lines, plane
 from matplotlib.axes import Axes
+from matplotlib.dates import MonthLocator, num2date
 from matplotlib.transforms import Affine2D
 
 # 座標系はキャンバス左上を原点とする 1/72 インチ (1bp) 単位で統一する。
@@ -37,6 +38,10 @@ code_style = {
     "color": "gray-600",
     "family": "monospace",
 }
+# 縦軸の名前を、軸の上端から 14bp 上へ横書きで置くための書式。
+name_style = {"xycoords": "axes fraction", "textcoords": "offset points", "fontsize": 11}
+# 点を白く縁取り、軸の端でも欠けないようにする書式。
+ring_style = {"markeredgecolor": "white", "markeredgewidth": 0.75, "clip_on": False}
 
 
 def axes(x: float, y: float, width: float, height: float) -> Axes:
@@ -66,6 +71,12 @@ def sample(
     origin_y = 300 + 290 * (cell_index // 3)
     fig.text(origin_x, origin_y, caption, **code_style)
     return axes(origin_x + left, origin_y + top, COLUMN_WIDTH - left - right, height)
+
+
+def month_label(value: float, position: int) -> str:
+    """月を表示し、左端と 1 月にだけ 2 行目へ年を付けた目盛りの文字列を返す。"""
+    day = num2date(value)
+    return f"{day.month} 月\n" + (f"{day.year} 年" if position == 0 or day.month == 1 else "")
 
 
 # ======== 色見本 ========
@@ -127,10 +138,13 @@ for series_color, learning_rate in (("C0", 0.02), ("C1", 0.1), ("C2", 0.5)):
         mean_distance + std_distance,
         color=series_color,
         alpha=0.15,
+        linewidth=0,
     )
     ax.plot(mean_distance, color=series_color, label=rf"$\eta = {learning_rate}$")
 name_lines(ax)
-ax.set(xlabel="更新の回数", ylabel="谷底までの距離", ylim=0)
+ax.set(xlabel="更新の回数", ylim=(0, 3), xticks=range(0, 61, 20), yticks=range(4))
+ax.annotate("谷底までの距離", (0, 1), (-21, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 片対数折れ線: 主役の手法 A のみを青で強調し、各点へモデル規模の注記を添える。
 ax = sample("semilogx, name_lines")
@@ -151,6 +165,7 @@ for color, marker, method_name, param_counts, asymptote in (
         label=method_name,
         linewidth=2.25 if is_main else 1.5,
         markersize=7 if is_main else 6,
+        **ring_style,
     )
     if is_main:
         for point, size_label in zip(zip(param_array, accuracy), ("S", "M", "L", "XL")):
@@ -158,24 +173,29 @@ for color, marker, method_name, param_counts, asymptote in (
 name_lines(ax)
 ax.set(
     xlabel="モデルの大きさ",
-    ylabel="正解率 (%)",
     xlim=(4, 1000),
     ylim=(72, 88),
     yticks=range(72, 89, 4),
 )
 ax.set_xticks([10, 100, 1000], ["10M", "100M", "1B"])
+ax.annotate("正解率 (%)", (0, 1), (-28, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 時系列と予測区間・目標線: 実績を実線、予測を破線と背景帯で区別する。
 ax = sample("plot, axhline, axvspan, name_lines", right=32)
 months = np.arange("2024-04", "2025-10", dtype="datetime64[M]")
 users = 12 + 46 / (1 + np.exp(-(np.arange(18) - 8) / 2.6)) + 1.5 * np.sin(np.arange(18) * 1.7)
-ax.axvspan(months[12], months[-1])
+ax.axvspan(months[12], months[-1], facecolor="gray-50", linewidth=0, zorder=0.4)
 label(ax, "予測", (months[12], 80), "below right")
 ax.plot(months[:13], users[:13], color="blue")
 ax.plot(months[12:], users[12:], "--", color="blue")
-ax.axhline(50, label="目標")
+ax.axhline(50, color="gray-500", linewidth=1, linestyle="--", zorder=1.5, label="目標")
 name_lines(ax)
-ax.set(ylabel="利用者 (万人)", ylim=(0, 80))
+ax.set(ylim=(0, 80), yticks=range(0, 81, 20))
+ax.xaxis.set_major_locator(MonthLocator((1, 4, 7, 10)))
+ax.xaxis.set_major_formatter(month_label)
+ax.annotate("利用者 (万人)", (0, 1), (-28, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 集合縦棒グラフ: 先頭グループの棒内部に手法名を入れ、主役のみ棒の上に値を表示する。
 ax = sample("grouped_bar, bar_label", left=30)
@@ -188,11 +208,31 @@ grouped = ax.grouped_bar(
     },
     tick_labels=["データ 1", "データ 2", "データ 3"],
     colors=["gray-200", "gray-300", "gray-400", "blue"],
+    group_spacing=0.8,
+    bar_spacing=0.06,
 )
-for bars in grouped.bar_containers:
-    ax.bar_label(bars, [bars.get_label(), "", ""], label_type="center", rotation=90)
-ax.bar_label(bars, color="blue", weight="bold")
-ax.set(ylabel="正解率 (%)")
+for bars, text_color in zip(grouped.bar_containers, ("gray-900", "gray-900", "gray-900", "white")):
+    ax.bar_label(
+        bars,
+        [bars.get_label(), "", ""],
+        label_type="center",
+        rotation=90,
+        fontsize=11,
+        color=text_color,
+    )
+# 値を書かない棒があり目盛り線を残すため、文字の背後に白い下地を敷いて線が重ならないようにする。
+ax.bar_label(
+    bars,
+    fontsize=11,
+    padding=3,
+    color="blue",
+    weight="bold",
+    bbox={"facecolor": "white", "pad": 0},
+)
+ax.set(xlim=(-0.5, 2.5), ylim=(0, 100), yticks=range(0, 101, 20))
+ax.spines["left"].set_visible(False)
+ax.tick_params(length=0)
+ax.annotate("正解率 (%)", (0, 1), (-25, 14), **name_style)
 
 # 割合バー付き横棒グラフ: 100% の背景トラックに実測バーを重ねて右端へ比率を並べる。
 ax = sample("barh, bar_label", left=66, right=40)
@@ -202,8 +242,18 @@ categories, percentages = (
 )
 background_bars = ax.barh(categories, 100, height=0.2, color="gray-100")
 ax.barh(categories, percentages, height=0.2, color=[*["blue"] * 5, "gray-400"])
-ax.bar_label(background_bars, [f"{value}%" for value in percentages], padding=8, weight="bold")
-ax.set(xlim=(0, 100), xticks=[])
+ax.bar_label(
+    background_bars,
+    [f"{value}%" for value in percentages],
+    fontsize=11,
+    padding=8,
+    weight="bold",
+)
+ax.axvline(0, color="gray-600", linewidth=0.75, zorder=2.5, clip_on=False)
+ax.set(xlim=(0, 100), ylim=(5.5, -0.5), xticks=[])
+ax.spines[["left", "bottom"]].set_visible(False)
+ax.tick_params(length=0)
+ax.grid(False)
 
 # 正負の縦棒グラフ: 増加を青、減少を赤で塗り分ける。
 ax = sample("bar, bar_label", left=0)
@@ -211,27 +261,47 @@ yoy_changes = np.array([6, 9, 4, -3, -7, -2, 5, 11])
 bars = ax.bar(
     [f"{month} 月" for month in range(1, 9)],
     yoy_changes,
+    width=0.5,
     color=np.where(yoy_changes < 0, "red", "blue"),
 )
-ax.bar_label(bars, fmt="{:+.0f}")
-ax.set(ylabel="前の年との差 (%)")
+# 負の値の先頭は、ハイフンではなく本物のマイナス記号 (U+2212) で書く。
+ax.bar_label(bars, fontsize=11, padding=3, fmt=lambda value: f"{value:+.0f}".replace("-", "−"))
+ax.axhline(0, color="gray-600", linewidth=0.75, zorder=2.5)
+ax.set(xlim=(-0.5, 7.5), ylim=(-10, 15))
+ax.spines[["left", "bottom"]].set_visible(False)
+ax.tick_params(length=0, labelleft=False)
+ax.grid(False)
+ax.annotate("前の年との差 (%)", (0, 1), (0, 14), **name_style)
 
 # 積み上げ縦棒グラフ: 各内訳を棒中央へ、合計を最上段の上へ書き、年平均成長率を矢印で示す。
 ax = sample("bar, bar_label, arrow, legend", left=0)
 years = np.arange(2021, 2026)
 cumulative_sales = np.zeros(5)
 sales_segments = {
-    "新規": ("blue", 14, 1.32),
-    "継続": ("blue-mid", 46, 1.08),
-    "その他": ("gray-200", 12, 1.02),
+    "新規": ("blue", "white", 14, 1.32),
+    "継続": ("blue-mid", "gray-900", 46, 1.08),
+    "その他": ("gray-200", "gray-900", 12, 1.02),
 }
-for segment_name, (color, initial_sales, growth_rate) in reversed(sales_segments.items()):
+for segment_name, (color, text_color, initial_sales, growth_rate) in reversed(
+    sales_segments.items()
+):
     segment_sales = np.round(initial_sales * growth_rate ** np.arange(5))
-    bars = ax.bar(years, segment_sales, bottom=cumulative_sales, color=color, label=segment_name)
-    ax.bar_label(bars, label_type="center")
+    bars = ax.bar(
+        years,
+        segment_sales,
+        width=0.5,
+        bottom=cumulative_sales,
+        color=color,
+        edgecolor="white",
+        linewidth=1,
+        label=segment_name,
+    )
+    ax.bar_label(bars, label_type="center", fontsize=11, color=text_color)
     cumulative_sales += segment_sales
 # 最後に描画した最上段の棒を基準にして、棒の上端へ各年の合計値を配置する。
-ax.bar_label(bars, [f"{total:.0f}" for total in cumulative_sales], weight="bold")
+ax.bar_label(
+    bars, [f"{total:.0f}" for total in cumulative_sales], fontsize=11, padding=3, weight="bold"
+)
 arrow(ax, (2021, cumulative_sales[0] + 22), (2025, cumulative_sales[-1] + 22), "gray-500", 1.25)
 label(
     ax,
@@ -240,8 +310,12 @@ label(
     "above left",
     gap=3,
 )
-ax.set(ylabel="売上 (億円)", ylim=(0, 160))
-ax.legend()
+ax.set(xlim=(2020.5, 2025.5), ylim=(0, 160), xticks=years)
+ax.spines["left"].set_visible(False)
+ax.tick_params(length=0, labelleft=False)
+ax.grid(False)
+ax.annotate("売上 (億円)", (0, 1), (0, 14), **name_style)
+ax.legend(ncols=99, loc="lower right", bbox_to_anchor=(1, 1))
 
 # ウォーターフォール図: 前年からの増減要因を累積の開始・終了高さで表現し、補助線でつなぐ。
 ax = sample("bar, hlines, bar_label", left=0)
@@ -252,39 +326,60 @@ bar_tops = np.append(cumulative_ends, cumulative_ends[-1])
 bars = ax.bar(
     [*profit_factors, "今年"],
     bar_tops - bar_bottoms,
+    width=0.5,
     bottom=bar_bottoms,
     color=["gray-400", *np.where(bar_tops < bar_bottoms, "red", "blue-mid")[1:-1], "blue"],
+    edgecolor="white",
+    linewidth=1,
 )
 ax.hlines(
     bar_tops[:-1], np.arange(5), np.arange(1, 6), color="gray-400", linewidth=0.75, zorder=0.5
 )
-# 開始高さが 0 でない中間要因のみ符号付き (`+`/`-`) で増減額を表示する。
-ax.bar_label(
+# 開始高さが 0 でない中間要因のみ符号付き (`+`/`−`) で増減額を表示する。
+change_labels = ax.bar_label(
     bars,
-    [f"{top - bottom:{'+' if bottom else ''}.0f}" for bottom, top in zip(bar_bottoms, bar_tops)],
+    [
+        f"{top - bottom:{'+' if bottom else ''}.0f}".replace("-", "−")
+        for bottom, top in zip(bar_bottoms, bar_tops)
+    ],
     label_type="center",
+    fontsize=11,
+    color="gray-900",
 )
-ax.set(ylabel="営業利益 (億円)", yticks=[])
+# 濃い赤と青の棒に書く文字は、読みやすいよう白にする。
+plt.setp(change_labels[3:], color="white")
+ax.set(xlim=(-0.5, 5.5), ylim=(0, 125), yticks=[])
+ax.spines["left"].set_visible(False)
+ax.tick_params(length=0)
+ax.annotate("営業利益 (億円)", (0, 1), (0, 14), **name_style)
 
 # 100% 帯グラフ (横積み上げ棒グラフ): 年度ごとの構成比推移を示す。
 ax = sample("barh, bar_label, legend", left=50)
 survey_answers = {
-    "毎日": ("blue", [24, 33, 45]),
-    "ときどき": ("blue-mid", [41, 39, 34]),
-    "使わない": ("gray-200", [35, 28, 21]),
+    "毎日": ("blue", "white", [24, 33, 45]),
+    "ときどき": ("blue-mid", "gray-900", [41, 39, 34]),
+    "使わない": ("gray-200", "gray-900", [35, 28, 21]),
 }
 cumulative_shares = np.zeros(3)
-for answer_label, (color, shares) in survey_answers.items():
+for answer_label, (color, text_color, shares) in survey_answers.items():
     bars = ax.barh(
         ["2023 年", "2024 年", "2025 年"],
         shares,
+        height=0.5,
         left=cumulative_shares,
         color=color,
+        edgecolor="white",
+        linewidth=1,
         label=answer_label,
     )
-    ax.bar_label(bars, fmt="{:.0f}%", label_type="center")
+    ax.bar_label(bars, fmt="{:.0f}%", label_type="center", fontsize=11, color=text_color)
     cumulative_shares += shares
-ax.legend()
+ax.axvline(0, color="gray-600", linewidth=0.75, zorder=2.5, clip_on=False)
+ax.set(xlim=(0, 100), ylim=(2.5, -0.5))
+ax.spines[["left", "bottom"]].set_visible(False)
+ax.tick_params(length=0, labelbottom=False)
+ax.grid(False)
+ax.legend(ncols=99, loc="lower right", bbox_to_anchor=(1, 1))
 
 # ドーナツグラフ: 主役「計算」を強調し、残りの内訳を外側へ引き出す。
 donut(
@@ -299,29 +394,49 @@ screens = ["検索", "一覧", "詳細", "会計", "履歴"]
 before_sec = [8.2, 6.1, 4.8, 7.4, 3.2]
 after_sec = [3.1, 2.6, 3.9, 2.2, 2.4]
 ax.hlines(screens, before_sec, after_sec, color="gray-300", linewidth=2)
-ax.plot(before_sec, screens, "o", color="gray-400", markersize=9)
+ax.plot(before_sec, screens, "o", color="gray-400", markersize=9, **ring_style)
 label(ax, "変更前", (before_sec[0], -0.5), "above", "gray-600", gap=4)
-ax.plot(after_sec, screens, "o", color="blue", markersize=9)
+ax.plot(after_sec, screens, "o", color="blue", markersize=9, **ring_style)
 label(ax, "変更後", (after_sec[0], -0.5), "above", "blue", gap=4)
-ax.set(xlabel="応答時間 (秒)", xlim=0)
+ax.set(xlabel="応答時間 (秒)", xlim=(0, 10), ylim=(4.5, -0.5), xticks=range(0, 11, 2))
+ax.spines["left"].set_visible(False)
+ax.spines["bottom"].set_position(("outward", 6))
+ax.tick_params(axis="y", length=0)
+ax.grid(False)
+ax.grid(True, axis="x")
 
 # ヒストグラム: サイコロ 4 個の和の分布を描き、20 以上の領域を青で強調する。
 ax = sample("hist")
 dice_sums = rng.integers(1, 7, (3000, 4)).sum(1)
-_, bin_edges, bars = ax.hist(dice_sums, bins=np.arange(3.5, 25.5), color="gray-300")
+_, bin_edges, bars = ax.hist(
+    dice_sums, bins=np.arange(3.5, 25.5), color="gray-300", edgecolor="white", linewidth=1
+)
 for bin_left, bar in zip(bin_edges, bars):
     if bin_left > 19:
         bar.set_facecolor("blue")
 label(ax, f"20 以上は {np.mean(dice_sums >= 20):.1%}", (25, 250), "left", "blue", gap=0)
-ax.set(xlabel="サイコロ 4 個の和", ylabel="回数", xticks=range(4, 25, 4))
+ax.set(
+    xlabel="サイコロ 4 個の和",
+    xlim=(3, 25),
+    ylim=(0, 400),
+    xticks=range(4, 25, 4),
+    yticks=range(0, 401, 100),
+)
+ax.spines["left"].set_visible(False)
+ax.tick_params(axis="y", length=0)
+ax.annotate("回数", (0, 1), (-25, 14), **name_style)
 
 # 箱ひげ図: 3 条件の分布比較。
 ax = sample("boxplot")
 ax.boxplot(
     [rng.normal(mean_val, std_val, 80) for mean_val, std_val in ((5, 1), (6, 1.6), (8, 0.8))],
     tick_labels=["条件 1", "条件 2", "条件 3"],
+    widths=0.4,
 )
-ax.set(ylabel="値", ylim=0)
+ax.set(ylim=(0, 12.5), yticks=np.arange(0, 12.6, 2.5))
+ax.tick_params(axis="x", length=0)
+ax.annotate("値", (0, 1), (-38, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 誤差棒付き点プロット: 95% 信頼区間が 0 をまたがない有意な項目のみを青で強調する。
 ax = sample("errorbar", left=78)
@@ -339,16 +454,36 @@ for factor_name, effect_size, half_width in (
         fmt="o",
         color="blue" if effect_size > half_width else "gray-400",
         markersize=8,
+        elinewidth=1.5,
+        markeredgecolor="white",
+        markeredgewidth=0.75,
     )
-ax.set(xlabel="読む速さへの効果 (95% 信頼区間)")
+ax.axvline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+ax.set(
+    xlabel="読む速さへの効果 (95% 信頼区間)",
+    xlim=(-0.2, 0.6),
+    ylim=(4.5, -0.5),
+    xticks=[-0.2, 0, 0.2, 0.4, 0.6],
+)
+ax.spines["left"].set_visible(False)
+ax.spines["bottom"].set_position(("outward", 6))
+ax.tick_params(axis="y", length=0)
+ax.grid(False)
+ax.grid(True, axis="x")
 
 # 散布図: 2 つの正規分布クラスタを描画し、群名を近傍へ配置する。
 ax = sample("scatter")
-ax.scatter(*rng.normal((-1, -0.6), 0.6, (60, 2)).T, color="blue", alpha=0.85)
+point_style = {"alpha": 0.85, "edgecolors": "white", "linewidths": 0.75, "clip_on": False}
+ax.scatter(*rng.normal((-1, -0.6), 0.6, (60, 2)).T, color="blue", **point_style)
 label(ax, "群 1", (-2.4, 0.9), "", "blue")
-ax.scatter(*rng.normal((1.2, 0.8), 0.6, (60, 2)).T, color="red", alpha=0.85)
+ax.scatter(*rng.normal((1.2, 0.8), 0.6, (60, 2)).T, color="red", **point_style)
 label(ax, "群 2", (2.4, -0.4), "", "red")
-ax.set(xlabel="$x_1$", ylabel="$x_2$", xticks=range(-3, 4), yticks=range(-3, 4))
+ax.axhline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+ax.axvline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+ax.grid(True)
+ax.set(xlabel="$x_1$", xlim=(-3, 3), ylim=(-3, 3), xticks=range(-3, 4), yticks=range(-3, 4))
+ax.annotate("$x_2$", (0, 1), (-27, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 減衰振動の曲線と包絡線: 1 周期後のピーク点と包絡線の数式へ注記を添える。
 ax = sample("plot, label")
@@ -356,10 +491,13 @@ time_values = np.linspace(0, 6, 200)
 ax.plot(time_values, np.exp(-0.4 * time_values), "--", color="gray-400")
 ax.plot(time_values, np.exp(-0.4 * time_values) * np.cos(3 * time_values), color="blue")
 first_peak = (2 * np.pi / 3, np.exp(-0.8 * np.pi / 3))
-ax.plot(*first_peak, "o", color="blue", markersize=7)
+ax.plot(*first_peak, "o", color="blue", markersize=7, **ring_style)
 label(ax, "1 周期後", first_peak, "above right", "blue", gap=5)
 label(ax, r"$e^{-0.4t}$", (0.7, np.exp(-0.28)), "above right", gap=2)
-ax.set(xlabel="時間 $t$", ylabel="ずれ", ylim=(-1, 1))
+ax.axhline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+ax.set(xlabel="時間 $t$", ylim=(-1, 1), xticks=range(0, 7, 2), yticks=np.arange(-1, 1.1, 0.5))
+ax.annotate("ずれ", (0, 1), (-37, 14), **name_style)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 線形変換の平面図: 単位円の像と行列の 2 つの列ベクトルを矢印で示す。
 ax = plane(sample("plane, arrow", top=20, height=204), 1.5)
@@ -382,8 +520,12 @@ ax.contour(grid_x, grid_y, surface_z, contour_levels, colors="white", linewidths
 trajectory = [np.array([-2.7, 1.3])]
 for _ in range(14):
     trajectory.append(trajectory[-1] * (1 - 0.15 * np.array([1, 11])))
-ax.plot(*np.transpose(trajectory), "o-", color="gray-700")
-ax.set(xlabel="$w_1$", ylabel="$w_2$", yticks=range(-2, 3))
+ax.plot(*np.transpose(trajectory), "o-", color="gray-700", **ring_style)
+ax.set(xlabel="$w_1$", xticks=range(-2, 3, 2), yticks=range(-2, 3))
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=8)
+ax.grid(False)
+ax.annotate("$w_2$", (0, 1), (-21, 14), **name_style)
 
 # 相関行列のヒートマップ: `diverging` カラーマップとカラーバーを組み合わせて示す。
 ax = sample("pcolormesh, colorbar", left=52, right=76)
@@ -404,7 +546,13 @@ ax.set(
     yticklabels=range(1, 9),
 )
 ax.invert_yaxis()
-fig.colorbar(corr_mesh, ax=ax, ticks=[-1, 0, 1], label="相関")
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=8)
+ax.grid(False)
+colorbar = fig.colorbar(corr_mesh, cax=ax.inset_axes((1.04, 0, 0.04, 1)), ticks=[-1, 0, 1])
+colorbar.outline.set_visible(False)
+colorbar.ax.tick_params(length=0)
+colorbar.ax.annotate("相関", (0, 1), (0, 14), **name_style)
 
 # 数値入りヒートマップ: 時間帯と曜日別の混雑度を `cell_label` で各マスへ直接書き込む。
 ax = sample("pcolormesh, cell_label", left=20)
@@ -421,6 +569,10 @@ cell_label(
         linewidth=1,
     )
 )
+ax.invert_yaxis()
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=8)
+ax.grid(False)
 
 # リスクマトリクス: `alert` カラーマップを用い、数値の代わりに項目名を `cell_label` で表示する。
 ax = sample('cell_label, cmap="alert"', left=56)
@@ -441,9 +593,11 @@ cell_label(
     ),
     risk_items,
 )
-ax.set(xlabel="起こりやすさ", ylabel="影響の大きさ")
-# カテゴリ縦軸は上から順に並ぶため、影響「高」が上段へ来るよう上下を反転させる。
-ax.invert_yaxis()
+ax.set(xlabel="起こりやすさ")
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=8)
+ax.grid(False)
+ax.annotate("影響の大きさ", (0, 1), (-19, 14), **name_style)
 
 # スモールマルチプル: 5 地域を共有軸で横並び表示し、各パネルで自地域のみを最前面の青で強調する。
 fig.text(MARGIN_LEFT, 300 + 290 * 7, "subplots(sharex=True, sharey=True)", **code_style)
@@ -469,8 +623,14 @@ for ax, focus_region in zip(subplot_grid.subplots(sharex=True, sharey=True), ado
             color="blue" if region_name == focus_region else "gray-300",
             linewidth=2.25 if region_name == focus_region else 1,
         )
-    ax.set_title(focus_region)
-fig.axes[-5].set_ylabel("普及率 (%)")
+    ax.set_title(focus_region, pad=32)
+    ax.set(ylim=(0, 100), xticks=range(0, 21, 5), yticks=range(0, 101, 25))
+    ax.spines[["left", "bottom"]].set_position(("outward", 6))
+# 縦軸の数字は左端のグラフにだけ付くため、残りの 4 つでは縦軸の線と目盛りも消す。
+for inner_ax in fig.axes[-4:]:
+    inner_ax.spines["left"].set_visible(False)
+    inner_ax.tick_params(axis="y", length=0)
+fig.axes[-5].annotate("普及率 (%)", (0, 1), (-35, 14), **name_style)
 ax.set_xlabel("週")
 
 # ======== 文字と数式の見本 ========

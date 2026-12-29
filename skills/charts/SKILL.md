@@ -6,9 +6,9 @@ description: >-
 
 # matplotlib でグラフを作る
 
-このスキルでは、色や書体、線の太さ、目盛り、余白を [figstyle](./style/figstyle/) で matplotlib の既定値として定めてあるため、`plot` や `bar` を通常どおりに記述するだけでグラフの見た目が整います。また、文字はすべて LaTeX で組版されるため、数式には `bmatrix` や `\underbrace`、`\bm` などの LaTeX の命令をそのまま使用できます。したがって、グラフを作成する際に検討すべき事項は、何を伝えるかと、それをどのグラフで見せるかの 2 点に絞られます。
+このスキルでは、色や書体、文字の大きさ、線の太さを [figstyle](./style/figstyle/) で matplotlib の既定値として定めてあります。軸の位置や棒の幅、点の縁取りなど、既定値だけでは決まらない部分は、「見た目の決まりをプログラムに書く」の節に従って、プログラムに書いてください。また、文字はすべて LaTeX で組版されるため、数式には `bmatrix` や `\underbrace`、`\bm` などの LaTeX の命令をそのまま使用できます。
 
-初めて使用する際は、まず [standard.png](./catalog/standard.png) を開いて描画できるグラフと使用できる色を把握し、それぞれの書き方を [standard.py](./catalog/standard.py) で確認してください。続けて、作成したい図に近い見本のプログラムを次の表から選んで読み、同じ名前で始まる PNG ファイルに保存してある結果と見比べながら、全体の組み立て方を確認してください。
+初めて使用する際は、まず [standard.png](./catalog/standard.png) を開いて、描画できるグラフと使用できる色、目標とする見た目を把握し、それぞれの書き方を [standard.py](./catalog/standard.py) で確認してください。続けて、作成したい図に近い見本のプログラムを次の表から選んで読み、同じ名前で始まる PNG ファイルに保存してある結果と見比べながら、全体の組み立て方を確認してください。
 
 | 見本 | 参考になる点 |
 | :-- | :-- |
@@ -37,18 +37,27 @@ fig, ax = plt.subplots()
 ax.plot(data["users"], data["before"], color="gray-400", label="変更前")
 ax.plot(data["users"], data["after"], color="blue", label="変更後")
 name_lines(ax)
-ax.set(xlabel="同時に使う人数", ylabel="応答時間 (ミリ秒)", ylim=0)
+ax.set(xlabel="同時に使う人数", ylim=(0, 600), yticks=range(0, 601, 200))
+ax.annotate(
+    "応答時間 (ミリ秒)",
+    (0, 1),
+    (-28, 14),
+    xycoords="axes fraction",
+    textcoords="offset points",
+    fontsize=11,
+)
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
 ```
 
 色は `blue` や `gray-400` のような名前で指定し、結論の主役となる系列がある場合は、主役のみに色を付けて、比較対象は灰色の濃淡で描き分けてください。値を書き添える場合も、主役のみで十分です。一方、対等な系列を比較する場合は、色を指定しなければ、青、赤、琥珀、緑、紫の順に自動で色が付きます。ただし、複数の図に同じ系列が登場する場合は、どの図でも同じ色になるよう、名前で色を指定してください。
 
-面の色で値を表す場合、値の大小のみを表すのであれば、既定の `sequential` を使用します。`sequential` では小さい値が濃い青、大きい値が明るい黄になり、谷底のように小さい値の側を見せたい場合は、`sequential_r` で向きを反転させると、その部分が明るくなります。正と負のように中心から 2 方向に分かれる値には `diverging` を使用します。`diverging` では、値の範囲を指定しなければ、0 が中央の色になります。0 以外を中心にする場合は、`vmin` と `vmax` を中心から等しい幅に設定してください。リスクの大きさや遅延の日数のように、値が大きいほど警戒を促したい値には `alert` を使用します。`alert` では、値が大きいほど色が濃くなり、淡い黄から橙を経て濃い赤へと変化します。面の上に重ねる線や点は、`gray-700` にすると面の色に紛れません。
+面の色で値を表す場合、値の大小のみを表すのであれば、既定の `sequential` を使用します。`sequential` では小さい値が濃い青、大きい値が明るい黄になり、谷底のように小さい値の側を見せたい場合は、`sequential_r` で向きを反転させると、その部分が明るくなります。正と負のように中心から 2 方向に分かれる値には `diverging` を使用します。`diverging` では、`vmin` と `vmax` を中心の値から等しい幅に設定してください。リスクの大きさや遅延の日数のように、値が大きいほど警戒を促したい値には `alert` を使用します。`alert` では、値が大きいほど色が濃くなり、淡い黄から橙を経て濃い赤へと変化します。面の上に重ねる線や点は、`gray-700` にすると面の色に紛れません。
 
-軸は値に合わせて自動で整えられ、数値の軸は両端が切りのよい目盛りになり、縦軸の名前は首を傾けずに読めるよう、軸の上に横書きで配置されます。日付については、日付型の列をそのまま渡すと、左端と年の変わり目にのみ年が表示されます。したがって、書き手が決める必要があるのは、軸を 0 から始めるかどうかのみです。棒は長さで量を表すため常に 0 から伸ばしますが、線や点のグラフの軸は、何も指定しなければ値の存在する範囲となり、変化の形が見やすくなります。0 と比べた大きさを見せたい場合は、`ylim=0` と指定してください。
+棒は長さで量を表すため、軸を常に 0 から始めます。線や点のグラフの軸は、変化の形を見せたい場合は値の存在する範囲とし、0 と比べた大きさを見せたい場合は 0 から始めてください。
 
-目標や節目の線を `axhline` と `axvline` で、予測の期間や許容範囲を `axvspan` と `axhspan` で描くと、色や線の種類を指定しなくても、グラフの妨げにならない灰色の破線と帯になります。破線は、目標や予測、理論値のように、測定値ではないものを表します。
+目標や節目の線は `axhline` と `axvline` で、予測の期間や許容範囲は `axvspan` と `axhspan` で描きます。破線は、目標や予測、理論値のように、測定値ではないものを表します。
 
-棒グラフで正確な値も読み取らせたい場合は、`bar_label` ですべての棒に値を書き添えてください。このとき、値の軸の数字と目盛り線は、情報が重複するため自動で消去されます。同様に、ヒートマップでも `cell_label` でマスに値を書き添えれば、カラーバーは不要です。リスクの一覧のように、値の代わりに言葉を書き添えたい場合は、マスと同じ並びの表を `cell_label` に渡します。
+棒グラフで正確な値も読み取らせたい場合は、`bar_label` ですべての棒に値を書き添えてください。このとき、値の軸の数字と目盛り線は、情報が重複するため消してください。同様に、ヒートマップでも `cell_label` でマスに値を書き添えれば、カラーバーは不要です。リスクの一覧のように、値の代わりに言葉を書き添えたい場合は、マスと同じ並びの表を `cell_label` に渡します。
 
 系列の名前は、凡例と見比べる手間を省き、色を見分けにくい人にも伝わるよう、凡例ではなく線や点のすぐそばに書いてください。線では、`plot` に `label` で名前を付けたうえで、最後に `name_lines(ax)` を呼び出します。名前はそれぞれの線の右端に並び、線の端どうしが近ければ重ならないよう上下にずれ、目標や節目の線にも同様に名前が入ります。点の集まりのそばや線の途中に名前を書く場合は、`label(ax, "始点", (x, y), "above")` のように、位置と、その位置に対してどちら側に配置するかを指定してください。積み上げた棒グラフのように、そばに名前を書く場所がない場合に限り、`legend` を使用します。
 
@@ -57,6 +66,138 @@ ax.set(xlabel="同時に使う人数", ylabel="応答時間 (ミリ秒)", ylim=0
 ベクトルや図形は、`plane` で縦横の縮尺がそろった平面を作成し、`arrow` で矢印を引いて描きます。色の付いた面の上に引く矢印は、`halo=2` で白い縁を付けると見分けやすくなります。また、1 つのプログラムで複数の図を作成すると、`svd-steps-1` のように番号の付いたファイルに分割されます。ただし、`plt.subplots(num="before")` のように名前を付けた図では、番号の代わりにその名前が使用されます。少しずつ段階が進む図では、すべての図で大きさと軸の範囲をそろえておくと、ページをめくった際に、変化した部分のみが読み手の目に入ります。
 
 グラフに載せる値は、プログラムに書き写さず、ファイルから読み込むか、式で計算してください。そうすれば、データが更新されても描き直すだけで済み、値の出どころも後からたどれます。ファイルの場所は、プログラムのあるフォルダーを基準とした相対パスで記述します。データがプログラムのフォルダーの外にある場合は、そのままでは読み込めないため、プログラムと同じフォルダーへコピーし、コピー元の場所をプログラムのコメントに記載してください。理論値や説明のために作成した値を使用する場合は、測定値と誤解されないよう、その旨をキャプションに明記してください。
+
+## 見た目の決まりをプログラムに書く
+
+書体、文字の大きさ、目盛り線の色、線の太さは自動で決まります。次の決まりは自動では適用されないため、**該当するものをすべて、毎回プログラムに書いてください。** 1 つの資料に載せるグラフは、同じ決まりで見た目をそろえます。
+
+### どのグラフにも書くこと
+
+縦軸の名前は `ylabel` を使わず、軸の上に横書きで置きます。
+
+```python
+ax.annotate(
+    "売上 (万円)",
+    (0, 1),
+    (-28, 14),
+    xycoords="axes fraction",
+    textcoords="offset points",
+    fontsize=11,
+)
+```
+
+- **縦軸の名前の位置：** 上の `-28` は、名前の左端を目盛りの数字の左端にそろえるための値で、グラフごとに変えます。線と点のグラフでは、最も長い数字が 1 桁なら `-21`、2 桁なら `-28`、3 桁なら `-35`、`15,000` のような 5 桁なら `-52` が目安です。縦棒グラフとヒストグラムでは、これより 10 だけ 0 に近い値にし、目盛りの数字を消した場合は `0` にします。描画した PNG で左端を見比べ、ずれていれば直してください。
+- **軸の範囲と目盛り：** 数値の軸は、`ax.set(ylim=(0, 60), yticks=range(0, 61, 20))` のように、両端が目盛りに一致する範囲にし、目盛りは 3〜6 個にします。
+- **大きな数：** 10,000 以上の目盛りがある軸は、`ax.yaxis.set_major_formatter("{x:,.0f}")` で 3 桁ごとに区切ります。
+- **題：** 縦軸の名前か凡例がグラフの上にある場合は、`ax.set_title("題", pad=32)` とします。横に並べたグラフでは、すべて同じ `pad` にします。
+- **複数行の文字：** `linespacing=1.2` を指定します。
+
+### 線と点のグラフ
+
+```python
+ax.spines[["left", "bottom"]].set_position(("outward", 6))
+ax.plot(x, y, "o-", color="blue", markeredgecolor="white", markeredgewidth=0.75, clip_on=False)
+ax.scatter(x, y, color="blue", edgecolors="white", linewidths=0.75, clip_on=False)
+ax.grid(True)  # 散布図のみ。縦横に目盛り線を引く
+ax.fill_between(x, low, high, color="blue", alpha=0.15, linewidth=0)
+ax.errorbar(
+    x,
+    y,
+    error,
+    fmt="o",
+    color="blue",
+    elinewidth=1.5,
+    markeredgecolor="white",
+    markeredgewidth=0.75,
+)
+```
+
+`markeredgecolor`、`markeredgewidth`、`clip_on` は、点を付ける線にだけ書きます。
+
+- **0 の線：** 正負の両方がある軸では、`ax.axhline(0, color="gray-300", linewidth=0.75, zorder=0.5)` で 0 の目盛り線を濃くします (横軸は `axvline`)。
+- **項目名を縦に並べる場合：** `ax.set_ylim(len(names) - 0.5, -0.5)` で上から順に並べ、`ax.spines["left"].set_visible(False)`、`ax.tick_params(axis="y", length=0)`、`ax.grid(False)`、`ax.grid(True, axis="x")` を書きます。
+
+### 目標の線と、期間や範囲の帯
+
+```python
+ax.axhline(
+    50, color="gray-500", linewidth=1, linestyle="--", zorder=1.5, label="目標"
+)  # axvline も同じ
+ax.axvspan(start, end, facecolor="gray-50", linewidth=0, zorder=0.4)  # axhspan も同じ
+```
+
+### 日付の軸
+
+```python
+from matplotlib.dates import MonthLocator, num2date
+
+
+def month_label(value, position):
+    """左端と 1 月にだけ、2 行目に年を付ける。"""
+    day = num2date(value)
+    return f"{day.month} 月\n" + (f"{day.year} 年" if position == 0 or day.month == 1 else "")
+
+
+ax.xaxis.set_major_locator(MonthLocator((1, 4, 7, 10)))
+ax.xaxis.set_major_formatter(month_label)
+```
+
+### 棒グラフ
+
+縦棒です。`bar_label` ですべての棒に値を書いた場合は、値の軸の数字と目盛り線を消します。
+
+```python
+bars = ax.bar(names, values, width=0.5, color="blue")
+ax.set_xlim(-0.5, len(names) - 0.5)
+ax.spines["left"].set_visible(False)
+ax.tick_params(length=0)
+ax.bar_label(bars, fontsize=11, padding=3)
+ax.grid(False)  # 値を書いた場合のみ
+ax.tick_params(axis="y", labelleft=False)  # 値を書いた場合のみ
+```
+
+横棒です。上から順に並べ、値の軸に目盛り線を引きます。
+
+```python
+bars = ax.barh(names, values, height=0.5, color="blue")
+ax.set_ylim(len(names) - 0.5, -0.5)
+ax.spines[["left", "bottom"]].set_visible(False)
+ax.tick_params(length=0)
+ax.grid(False)
+ax.grid(True, axis="x")  # 値を書いた場合は書かない
+ax.tick_params(axis="x", labelbottom=False)  # 値を書いた場合のみ
+```
+
+- **0 の線：** 横棒と、正負の両方がある縦棒では、`ax.axvline(0, color="gray-600", linewidth=0.75, zorder=2.5, clip_on=False)` で 0 の線を引きます (縦棒は `axhline`)。正負の両方がある縦棒では、`ax.spines["bottom"].set_visible(False)` も書きます。負の値は、`fmt=lambda v: f"{v:+.0f}".replace("-", "−")` のように、本物のマイナス記号で書きます。
+- **積み上げ：** `ax.bar(..., edgecolor="white", linewidth=1)` で境目に白い線を入れます。中の値は `ax.bar_label(bars, label_type="center", fontsize=11, color="white")` とし、淡い色の棒では `color="gray-900"` にします。
+- **系列を横に並べる棒：** `ax.grouped_bar(..., group_spacing=0.8, bar_spacing=0.06)` とします。
+- **一部の棒だけに値を書く場合：** 目盛り線を残し、`ax.bar_label(..., bbox={"facecolor": "white", "pad": 0})` で文字の背後を白くします。
+- **ヒストグラム：** `ax.hist(..., edgecolor="white", linewidth=1)` とし、`ax.spines["left"].set_visible(False)` と `ax.tick_params(axis="y", length=0)` を書きます。
+- **箱ひげ図：** `ax.boxplot(..., widths=0.4)` と `ax.tick_params(axis="x", length=0)` を書きます。
+
+### 面の色で値を表すグラフ (`imshow`、`pcolormesh`、`contourf`)
+
+```python
+ax.spines[:].set_visible(False)
+ax.tick_params(length=0, pad=8)
+ax.grid(False)
+
+colorbar = fig.colorbar(cells, cax=ax.inset_axes((1.04, 0, 0.04, 1)))
+colorbar.outline.set_visible(False)
+colorbar.ax.tick_params(length=0)
+```
+
+`diverging` を使う場合は、`vmin=-1, vmax=1` のように、0 を中心に両側を同じ幅にします。
+
+### 凡例
+
+```python
+ax.legend(ncols=99, loc="lower right", bbox_to_anchor=(1, 1))
+```
+
+### 横に並べたグラフ
+
+`sharex` や `sharey` で目盛りの数字を省いた内側のグラフでは、`ax.spines["left"].set_visible(False)` と `ax.tick_params(axis="y", length=0)` で、縦軸の線と目盛りを消します。
 
 ## 載せる資料に合わせてテーマを選ぶ
 

@@ -288,7 +288,7 @@ def _check_points(figure: Figure) -> list[str]:
     problems = []
     for ax in figure.axes:
         for mark in [*ax.lines, *ax.collections]:
-            # figstyle は軸端の点が切れないよう clip box を枠より広げているため、実効の clip box で判定する。
+            # 軸端の点が切れないようクリップを無効にした要素や、clip box を広げた要素もあるため、実効の clip box で判定する。
             clip_bbox = mark.get_clip_box() if mark.get_clip_on() else None
             if not (clip_bbox and ax.get_visible() and mark.get_visible()):
                 continue
