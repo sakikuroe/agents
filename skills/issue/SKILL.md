@@ -20,7 +20,7 @@ gh issue list --state all --limit 200 --json number,title,state,stateReason
 gh search issues --repo {所有者}/{リポジトリ} --search-type hybrid '{現象や要望を表す短い文}'
 gh pr list --limit 100 --json number,title,url
 gh label list
-git ls-tree -r --name-only origin/main | grep -iE 'issue_template|contributing|security'
+git ls-tree -r --name-only origin/main | grep -iE 'contributing|security'
 ```
 
 `--search-type hybrid` を指定するのは、既定の検索では語が一致する Issue しか見つからないためです。同じ問題を扱っている可能性のある Issue は、題名のみで判断せず、`gh issue view {番号} --comments` で本文とコメントを読んでください。確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
@@ -34,7 +34,7 @@ git ls-tree -r --name-only origin/main | grep -iE 'issue_template|contributing|s
 | 第三者が悪用できる脆弱性に該当する | 攻撃の方法が公開されることを防ぐため、Issue を作成せず、`SECURITY.md` に定められた窓口や GitHub の非公開の脆弱性報告をユーザーに提案する |
 | Issue の機能が無効になっている | その旨を報告し、`CONTRIBUTING.md` などに記載された別の窓口があれば併せて伝える |
 
-Issue のテンプレートや `CONTRIBUTING.md` が存在する場合は、使用する言語、題名の形式、見出し、必須の項目をそれらの定めに合わせ、AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。拡張子が `.yml` または `.yaml` のテンプレートは、`gh` からは使用できないフォームの定義であるため、各項目の `label` を `###` の見出しとしてフォームと同じ順序で並べたもののみで本文を構成し、`title` と `labels` の指定も引き継ぎます。手順 3 で説明する冒頭の段落の内容は、最初の項目に記載してください。
+`CONTRIBUTING.md` が存在する場合は、使用する言語、題名の形式、見出し、必須の項目をその定めに合わせ、AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。
 
 ## 手順 2: 本文の材料を収集する
 

@@ -18,7 +18,7 @@ git fetch origin
 git status --short --branch
 git log --oneline origin/main..HEAD
 gh pr list --head "$(git branch --show-current)" --json number,title,baseRefName,url
-git ls-tree -r --name-only origin/main | grep -iE 'pull_request_template|contributing'
+git ls-tree -r --name-only origin/main | grep -i 'contributing'
 ```
 
 確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
@@ -31,7 +31,7 @@ git ls-tree -r --name-only origin/main | grep -iE 'pull_request_template|contrib
 | 同一のブランチの PR がすでにオープンしている | 新たな PR を作成せず、既存の PR の題名と本文を最新の差分に合わせて更新する |
 | プッシュしていないコミットがある | 題名と本文の執筆を継続し、手順 6 でプッシュの実行を依頼する |
 
-PR のテンプレートや `CONTRIBUTING.md` が存在する場合は、使用する言語、題名の形式、見出し、必須の項目をそれらの定めに合わせ、AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。
+`CONTRIBUTING.md` が存在する場合は、使用する言語、題名の形式、見出し、必須の項目をその定めに合わせ、AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。
 
 ## 手順 2: 本文の材料を収集する
 
