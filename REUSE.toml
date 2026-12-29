@@ -5,6 +5,7 @@ path = [
     ".github/workflows/reuse.yml",
     "README.md",
     "skills/commit/**",
+    "skills/issue/**",
     "skills/pull-request/**",
     "skills/rust/SKILL.md",
 ]
