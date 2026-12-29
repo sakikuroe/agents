@@ -1,6 +1,9 @@
 """figstyle で描画できる色・グラフ・文字書式の一覧カタログを生成するスクリプト。
 
 各グラフに使用する数値は、すべて数式または固定シードの乱数から生成した見本用のデータである。
+
+グラフを書くときの手本を兼ねており、自動では整わない見た目の決まりをコメントに記す。すべてに共通する
+決まりは「グラフ見本」の見出しの直下に、種類ごとの決まりは各グラフの箇所にある。
 """
 
 from itertools import count
@@ -38,9 +41,14 @@ code_style = {
     "color": "gray-600",
     "family": "monospace",
 }
-# 縦軸の名前を、軸の上端から 14bp 上へ横書きで置くための書式。
+# 縦軸の名前を、軸の上端から 14bp 上へ横書きで置くための書式。`ylabel` は使わない。
+# 使う側で渡す横方向の位置は、名前の左端を目盛りの数字の左端にそろえる値で、最も長い数字の桁数で決まる。
+#     線と点のグラフ:              1 桁 -21、2 桁 -28、3 桁 -35、`15,000` のような 5 桁 -52
+#     縦棒グラフとヒストグラム:    上の値より 10 だけ 0 に近い値
+#     目盛りの数字を消したグラフ:  0
+# 小数点や負の符号があるとさらに広がるため、描画した画像で左端を見比べて調整する。
 name_style = {"xycoords": "axes fraction", "textcoords": "offset points", "fontsize": 11}
-# 点を白く縁取り、軸の端でも欠けないようにする書式。
+# 点を白く縁取り、軸の端でも欠けないようにする書式。`plot` で点を付ける線にだけ渡す。
 ring_style = {"markeredgecolor": "white", "markeredgewidth": 0.75, "clip_on": False}
 
 
@@ -121,7 +129,17 @@ for gray_index, gray_step in enumerate(GRAYS):
 # ======== グラフ見本 ========
 fig.text(MARGIN_LEFT, 264, "グラフ", fontsize=16, weight="bold", transform=from_top_left)
 
-# 折れ線と信頼帯: 雑音を含む勾配降下の 30 試行について平均と標準偏差を描画する。
+# すべてのグラフに共通する決まり:
+#   - 数値の軸の範囲は、両端が目盛りに一致するようにし、目盛りは 3〜6 個を目安とする。
+#   - 10,000 以上の目盛りは、`ax.yaxis.set_major_formatter("{x:,.0f}")` で 3 桁ごとに区切る。
+#   - 縦軸の名前か凡例がグラフの上にある場合、題は `ax.set_title("題", pad=32)` で名前より上に置く。
+#     横に並べたグラフでは、すべて同じ `pad` にする。
+#   - 複数行の文字には `linespacing=1.2` を指定する。
+# 線と点のグラフに共通する決まり:
+#   - 軸の線を `set_position(("outward", 6))` でグラフから 6bp 離す。
+#   - 正負の両方がある軸では、0 の目盛り線を `gray-300` で濃くする。
+
+# 折れ線と信頼帯: 雑音を含む勾配降下の 30 試行について平均と標準偏差を描画する。帯には縁の線を付けない。
 ax = sample("plot, fill_between, name_lines", right=56)
 # `C0`〜`C2` はテーマの自動配色サイクルにおける 1〜3 番目の色を指す。
 for series_color, learning_rate in (("C0", 0.02), ("C1", 0.1), ("C2", 0.5)):
@@ -182,6 +200,7 @@ ax.annotate("正解率 (%)", (0, 1), (-28, 14), **name_style)
 ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 # 時系列と予測区間・目標線: 実績を実線、予測を破線と背景帯で区別する。
+# 目標や節目の線 (`axhline`・`axvline`) と、期間や範囲の帯 (`axvspan`・`axhspan`) は、同じ書式で描く。
 ax = sample("plot, axhline, axvspan, name_lines", right=32)
 months = np.arange("2024-04", "2025-10", dtype="datetime64[M]")
 users = 12 + 46 / (1 + np.exp(-(np.arange(18) - 8) / 2.6)) + 1.5 * np.sin(np.arange(18) * 1.7)
@@ -235,6 +254,8 @@ ax.tick_params(length=0)
 ax.annotate("正解率 (%)", (0, 1), (-25, 14), **name_style)
 
 # 割合バー付き横棒グラフ: 100% の背景トラックに実測バーを重ねて右端へ比率を並べる。
+# 横棒グラフは、`ylim` の上下を逆にして項目を上から順に並べ、0 の位置に縦線を引く。背景トラックのない
+# 通常の横棒は `height=0.5` とし、値を書かない場合は `ax.grid(True, axis="x")` で縦の目盛り線を引く。
 ax = sample("barh, bar_label", left=66, right=40)
 categories, percentages = (
     ["目盛り", "文字", "色", "凡例", "余白", "その他"],
@@ -256,6 +277,8 @@ ax.tick_params(length=0)
 ax.grid(False)
 
 # 正負の縦棒グラフ: 増加を青、減少を赤で塗り分ける。
+# すべての棒に値を書くため、重複する値の軸の数字と目盛り線を消す。値を書かない場合は両方とも残す。
+# 正の値だけの場合は、0 の線を引く代わりに軸の下の線 (`bottom`) を残す。
 ax = sample("bar, bar_label", left=0)
 yoy_changes = np.array([6, 9, 4, -3, -7, -2, 5, 11])
 bars = ax.bar(
@@ -274,6 +297,7 @@ ax.grid(False)
 ax.annotate("前の年との差 (%)", (0, 1), (0, 14), **name_style)
 
 # 積み上げ縦棒グラフ: 各内訳を棒中央へ、合計を最上段の上へ書き、年平均成長率を矢印で示す。
+# 棒の境目には白い線を入れる。棒の中の文字は、濃い色の上では白、淡い色の上では `gray-900` にする。
 ax = sample("bar, bar_label, arrow, legend", left=0)
 years = np.arange(2021, 2026)
 cumulative_sales = np.zeros(5)
@@ -389,6 +413,7 @@ donut(
 )
 
 # ダンベルチャート: 変更前後の応答時間の短縮幅を水平線分で結んで比較する。
+# 項目名を縦に並べる点のグラフは、横棒と同じく上から順に並べ、縦軸の線と目盛りを消して縦の目盛り線を引く。
 ax = sample("hlines, plot, label", left=66)
 screens = ["検索", "一覧", "詳細", "会計", "履歴"]
 before_sec = [8.2, 6.1, 4.8, 7.4, 3.2]
@@ -406,6 +431,7 @@ ax.grid(False)
 ax.grid(True, axis="x")
 
 # ヒストグラム: サイコロ 4 個の和の分布を描き、20 以上の領域を青で強調する。
+# 棒の境目に白い線を入れ、縦軸の線と目盛りを消す。横軸は数値なので、目盛りを残す。
 ax = sample("hist")
 dice_sums = rng.integers(1, 7, (3000, 4)).sum(1)
 _, bin_edges, bars = ax.hist(
@@ -471,7 +497,7 @@ ax.tick_params(axis="y", length=0)
 ax.grid(False)
 ax.grid(True, axis="x")
 
-# 散布図: 2 つの正規分布クラスタを描画し、群名を近傍へ配置する。
+# 散布図: 2 つの正規分布クラスタを描画し、群名を近傍へ配置する。目盛り線は縦横の両方に引く。
 ax = sample("scatter")
 point_style = {"alpha": 0.85, "edgecolors": "white", "linewidths": 0.75, "clip_on": False}
 ax.scatter(*rng.normal((-1, -0.6), 0.6, (60, 2)).T, color="blue", **point_style)
@@ -511,6 +537,7 @@ arrow(ax, (0, 0), transform_matrix[:, 1], "red")
 label(ax, r"$\bm{a}_2$", transform_matrix[:, 1] / 2, "left", "red", gap=4)
 
 # 等高線図と最適化軌跡: 楕円状の谷を `sequential_r` で塗り分け、ジグザグの収束経路を重ねる。
+# 面の色で値を表すグラフ (`contourf`・`pcolormesh`・`imshow`) は、軸の線、目盛り、目盛り線をすべて消す。
 ax = sample("contourf, contour")
 grid_x, grid_y = np.meshgrid(np.linspace(-3, 3, 200), np.linspace(-2, 2, 200))
 surface_z = np.sqrt(grid_x**2 + 6 * grid_y**2)
@@ -528,6 +555,7 @@ ax.grid(False)
 ax.annotate("$w_2$", (0, 1), (-21, 14), **name_style)
 
 # 相関行列のヒートマップ: `diverging` カラーマップとカラーバーを組み合わせて示す。
+# `diverging` では、0 が中心の色になるよう、`vmin` と `vmax` を 0 から等しい幅にする。
 ax = sample("pcolormesh, colorbar", left=52, right=76)
 factor_samples = rng.normal(size=(8, 2)) @ rng.normal(size=(2, 400)) + rng.normal(size=(8, 400))
 corr_mesh = ax.pcolormesh(
