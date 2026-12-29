@@ -24,19 +24,15 @@ def single(utilization: np.ndarray | float) -> np.ndarray | float:
 # 稼働率 0〜90% の範囲で両方式の理論曲線を描き、代表点 (稼働率 80%) の値を強調表示する。
 fig, ax = plt.subplots()
 utilization = np.linspace(0, 0.9, 200)
-for wait_time_fn, color, series_label, label_side in (
-    (separate, "gray-400", "窓口ごとに並ぶ", "above left"),
-    (single, "blue", "1 列に並ぶ", "below right"),
-):
-    ax.plot(utilization, wait_time_fn(utilization), color=color, label=series_label)
-    ax.plot(0.8, wait_time_fn(0.8), "o", color=color)
-    label(
-        ax,
-        f"{wait_time_fn(0.8):.1f}",
-        (0.8, wait_time_fn(0.8)),
-        label_side,
-        "blue" if color == "blue" else "gray-600",
-    )
+
+ax.plot(utilization, separate(utilization), color="gray-400", label="窓口ごとに並ぶ")
+ax.plot(0.8, separate(0.8), "o", color="gray-400")
+label(ax, f"{separate(0.8):.1f}", (0.8, separate(0.8)), "above left", "gray-600")
+
+ax.plot(utilization, single(utilization), color="blue", label="1 列に並ぶ")
+ax.plot(0.8, single(0.8), "o", color="blue")
+label(ax, f"{single(0.8):.1f}", (0.8, single(0.8)), "below right", "blue")
+
 name_lines(ax)
 
 ax.set(
