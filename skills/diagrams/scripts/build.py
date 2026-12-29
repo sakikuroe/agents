@@ -37,8 +37,6 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 # LaTeX とフォントを収めたコンテナのイメージ名。
 # 利用者が別用途で持つ一般的な名前のイメージを上書きしないよう、接頭辞 skill- を付与している。
 IMAGE = "skill-diagrams:latest"
-# 一覧シートの見出しに使用するフォントのコンテナ内パス。Containerfile で図の本文と同じ書体を配置している。
-HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -189,7 +187,7 @@ def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     return pdf_path
 
 
-def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> list[str]:
+def report(pdf_path: Path, work_dir: Path, *, scale: float) -> list[str]:
     """`pdf_path` の寸法と確認用 PNG の案内を標準出力へ、配置チェックの警告を標準エラー出力へ表示する。
 
     確認用 PNG は `work_dir` に書き出す。戻り値はページごとの名前 (拡張子を除いたファイル名) のリストであり、
@@ -200,25 +198,13 @@ def report(pdf_path: Path, work_dir: Path, image_id: str, *, scale: float) -> li
         width_mm, height_mm = (side / 72 * 25.4 for side in document[0].get_size())
         print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
 
-        # 複数ページの場合は 1 始まりの連番を付与し、一覧見出し用フォントをコンテナから取り出して PNG を作る。
+        # 複数ページの場合は 1 始まりの連番を付与する。
         page_names = [pdf_path.stem]
         if len(document) > 1:
             page_names = [
                 f"{pdf_path.stem}-{page_number}" for page_number in range(1, len(document) + 1)
             ]
-        font_path = work_dir / "build" / HEADING_FONT.name
-        subprocess.run(
-            [
-                *container_command(pdf_path, image_id),
-                "cp",
-                str(HEADING_FONT),
-                str(font_path),
-            ],
-            check=True,
-        )
-        print(
-            *write_previews(document, page_names, work_dir, scale=scale, font=font_path), sep="\n"
-        )
+        print(write_previews(document, page_names, work_dir, scale=scale))
 
         # 各ページの配置の乱れを検査し、検出された警告をページ番号付きで標準エラー出力へ出力する。
         for page_number, page in enumerate(document, 1):
@@ -285,7 +271,7 @@ def main() -> None:
 
     # PDF を組版し、確認用画像・配置警告・SVG を出力する。
     pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
-    page_names = report(pdf_path, work_dir, image_id, scale=args.scale)
+    page_names = report(pdf_path, work_dir, scale=args.scale)
     if args.svg:
         print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
 

@@ -39,8 +39,6 @@ HIDDEN_TRACEBACK_PREFIXES = (
     "/usr",
     "<",
 )
-# 一覧シートの見出しに使用するフォントのパス。Containerfile で図の本文と同じ書体を配置している。
-HEADING_FONT = Path("/usr/local/share/fonts/tsubura/TsuburaSans-R00-Regular.ttf")
 
 
 def run_program(source_path: Path) -> list[Figure]:
@@ -230,10 +228,7 @@ def main() -> None:
                 print(svg_path)
             for warning in warnings:
                 print(f"warning: {stem}: {warning}", file=sys.stderr)
-        print(
-            *write_previews(document, figure_stems, work_dir, scale=args.scale, font=HEADING_FONT),
-            sep="\n",
-        )
+        print(write_previews(document, figure_stems, work_dir, scale=args.scale))
 
 
 if __name__ == "__main__":
