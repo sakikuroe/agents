@@ -246,8 +246,14 @@ def _check_names(rows: list[Row]) -> list[str]:
     for text, row_bbox in rows:
         if isinstance(text, Annotation) and text.xycoords == "data" and not text.arrow_patch:
             annotation_areas.setdefault(text, []).append(row_bbox)
+    # 注釈の位置には日付やカテゴリ名も指定できるため、軸の数値へ直してから座標変換する。
     point_coords = {
-        annotation: annotation.axes.transData.transform(annotation.xy)
+        annotation: annotation.axes.transData.transform(
+            (
+                annotation.axes.convert_xunits(annotation.xy[0]),
+                annotation.axes.convert_yunits(annotation.xy[1]),
+            )
+        )
         for annotation in annotation_areas
     }
 
