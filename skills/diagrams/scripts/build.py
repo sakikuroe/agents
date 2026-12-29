@@ -57,6 +57,7 @@ def main() -> None:
 
     # コンテナを用意し、ソース別の作業ディレクトリーを .cache/ 配下に作成する。
     image_id = prepare_container(rebuild=args.rebuild)
+    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
     cache_dir = source_path.parent / ".cache"
     work_dir = cache_dir / source_path.name
     work_dir.mkdir(parents=True, exist_ok=True)

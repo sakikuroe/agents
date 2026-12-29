@@ -59,6 +59,7 @@ def main() -> None:
     args = parser.parse_args()
 
     # 確認用 PNG と中間ファイルを置く作業ディレクトリーを、ソース別に .cache/ 配下へ作成する。
+    # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
     cache_dir = args.source.parent / ".cache"
     work_dir = cache_dir / args.source.name
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -152,7 +153,7 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     各図を .pgf として書き出し、それらを読み込む 1 本の TeX ソースを LuaLaTeX で PDF に変換する。
     中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。LaTeX の起動を 1 回に集約して
     処理時間を短縮する。フォントに存在しない文字が検出された場合は警告を標準エラー出力へ表示して
-    処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出したエラー内容を表示して終了する。
+    処理を継続する。LuaLaTeX の組版が失敗した場合は、抽出したエラー内容とログの場所を表示して終了する。
     """
     # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
     # 初回実行時は存在しないため、削除時の不在エラーは無視する。
@@ -201,11 +202,12 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
         errors="replace",
         check=False,
     )
+    log_path = tex_path.with_suffix(".log")
     if result.returncode:
-        sys.exit(f"error: LaTeX failed\n{find_latex_error(result.stdout)}")
+        sys.exit(f"error: LaTeX failed\n{find_latex_error(result.stdout)}\n(full log: {log_path})")
 
     # ログから欠落文字の警告を重複除去して抽出し、標準エラー出力へ通知する。
-    log_text = tex_path.with_suffix(".log").read_text(errors="replace")
+    log_text = log_path.read_text(errors="replace")
     for line in sorted(set(re.findall(r"Missing character: .*", log_text))):
         print(f"warning: {line}", file=sys.stderr)
     return tex_path.with_suffix(".pdf")
