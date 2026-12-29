@@ -4,12 +4,12 @@
 """
 
 from itertools import count
-from typing import Any
 
 import matplotlib.pyplot as plt
 import numpy as np
 from figstyle import GRAYS, HUES, arrow, cell_label, donut, label, name_lines, plane
 from matplotlib.axes import Axes
+from matplotlib.transforms import Affine2D
 
 # 座標系はキャンバス左上を原点とする 1/72 インチ (1bp) 単位で統一する。
 # 横幅 1080bp は左右余白各 40bp、3 列 (各 304bp)、列間 2 か所 (各 44bp) の合計に一致する。
@@ -25,6 +25,19 @@ fig = plt.figure(figsize=(CANVAS_WIDTH / 72, CANVAS_HEIGHT / 72), layout="none")
 rng = np.random.default_rng(0)
 sample_counter = count()
 
+# 左上原点の bp 座標を `fig.text` へそのまま渡すための座標変換。matplotlib の figure 座標は左下原点かつ
+# [0, 1] 正規化のため、寸法で割って上下を反転する。
+from_top_left = (
+    Affine2D().scale(1 / CANVAS_WIDTH, -1 / CANVAS_HEIGHT).translate(0, 1) + fig.transFigure
+)
+# 関数名や引数指定を示す等幅テキストの書式。
+code_style = {
+    "transform": from_top_left,
+    "fontsize": 11,
+    "color": "gray-600",
+    "family": "monospace",
+}
+
 
 def axes(x: float, y: float, width: float, height: float) -> Axes:
     """左上原点の bp 座標 `(x, y)` と寸法 `(width, height)` で新しい `Axes` を配置して返す。"""
@@ -39,16 +52,6 @@ def axes(x: float, y: float, width: float, height: float) -> Axes:
     )
 
 
-def write(x: float, y: float, text: str, **options: Any) -> None:
-    """左上原点の bp 座標 `(x, y)` をベースライン基準として図上に文字列 `text` を描画する。"""
-    fig.text(x / CANVAS_WIDTH, 1 - y / CANVAS_HEIGHT, text, **{"va": "baseline", **options})
-
-
-def code(x: float, y: float, text: str, **options: Any) -> None:
-    """関数名や引数指定を示す 11bp の等幅テキストを座標 `(x, y)` に描画する。"""
-    write(x, y, text, fontsize=11, color="gray-600", family="monospace", **options)
-
-
 def sample(
     caption: str, left: float = 36, right: float = 0, top: float = 44, height: float = 170
 ) -> Axes:
@@ -61,7 +64,7 @@ def sample(
     # グラフ見本領域は y = 300bp から始まり、1 行の高さ 290bp で 3 列ごとに折り返す。
     origin_x = MARGIN_LEFT + (COLUMN_WIDTH + COLUMN_GAP) * (cell_index % 3)
     origin_y = 300 + 290 * (cell_index // 3)
-    code(origin_x, origin_y, caption)
+    fig.text(origin_x, origin_y, caption, **code_style)
     return axes(origin_x + left, origin_y + top, COLUMN_WIDTH - left - right, height)
 
 
@@ -71,9 +74,9 @@ def sample(
 SWATCH_LEFT = MARGIN_LEFT + 46
 SWATCH_STEP = 960 / 7
 
-write(MARGIN_LEFT, 48, "色", fontsize=16, weight="bold")
+fig.text(MARGIN_LEFT, 48, "色", fontsize=16, weight="bold", transform=from_top_left)
 for hue_index, hue_name in enumerate(HUES):
-    code(SWATCH_LEFT + SWATCH_STEP * hue_index, 76, hue_name)
+    fig.text(SWATCH_LEFT + SWATCH_STEP * hue_index, 76, hue_name, **code_style)
     ax = axes(SWATCH_LEFT + SWATCH_STEP * hue_index, 84, SWATCH_STEP - 6, 72)
     ax.imshow(
         np.arange(4)[:, None],
@@ -82,7 +85,7 @@ for hue_index, hue_name in enumerate(HUES):
     )
     ax.axis("off")
 for shade_index, shade_name in enumerate(("light", "mid", "main", "deep")):
-    code(MARGIN_LEFT, 97 + 18 * shade_index, shade_name)
+    fig.text(MARGIN_LEFT, 97 + 18 * shade_index, shade_name, **code_style)
 for start_col, col_span, caption, cmap in (
     (0, 3, "", plt.matplotlib.colors.ListedColormap(list(GRAYS.values()))),
     *(
@@ -93,18 +96,19 @@ for start_col, col_span, caption, cmap in (
     ax = axes(SWATCH_LEFT + SWATCH_STEP * start_col, 172, SWATCH_STEP * col_span - 6, 28)
     ax.imshow([np.linspace(-1, 1, 256 if caption else len(GRAYS))], aspect="auto", cmap=cmap)
     ax.axis("off")
-    code(SWATCH_LEFT + SWATCH_STEP * start_col, 216, caption)
-code(MARGIN_LEFT, 190, "gray")
+    fig.text(SWATCH_LEFT + SWATCH_STEP * start_col, 216, caption, **code_style)
+fig.text(MARGIN_LEFT, 190, "gray", **code_style)
 for gray_index, gray_step in enumerate(GRAYS):
-    code(
+    fig.text(
         SWATCH_LEFT + (SWATCH_STEP * 3 - 6) / len(GRAYS) * (gray_index + 0.5),
         216,
         gray_step,
         ha="center",
+        **code_style,
     )
 
 # ======== グラフ見本 ========
-write(MARGIN_LEFT, 264, "グラフ", fontsize=16, weight="bold")
+fig.text(MARGIN_LEFT, 264, "グラフ", fontsize=16, weight="bold", transform=from_top_left)
 
 # 折れ線と信頼帯: 雑音を含む勾配降下の 30 試行について平均と標準偏差を描画する。
 ax = sample("plot, fill_between, name_lines", right=56)
@@ -455,7 +459,7 @@ ax.set(xlabel="起こりやすさ", ylabel="影響の大きさ")
 ax.invert_yaxis()
 
 # スモールマルチプル: 5 地域を共有軸で横並び表示し、各パネルで自地域のみを最前面の青で強調する。
-code(MARGIN_LEFT, 300 + 290 * 7, "subplots(sharex=True, sharey=True)")
+fig.text(MARGIN_LEFT, 300 + 290 * 7, "subplots(sharex=True, sharey=True)", **code_style)
 top_ratio = 1 - (300 + 290 * 7 + 60) / CANVAS_HEIGHT
 bottom_ratio = 1 - (300 + 290 * 7 + 60 + 108) / CANVAS_HEIGHT
 subplot_grid = fig.add_gridspec(
@@ -483,15 +487,15 @@ fig.axes[-5].set_ylabel("普及率 (%)")
 ax.set_xlabel("週")
 
 # ======== 文字と数式の見本 ========
-write(MARGIN_LEFT, 2612, "文字と数式", fontsize=16, weight="bold")
+fig.text(MARGIN_LEFT, 2612, "文字と数式", fontsize=16, weight="bold", transform=from_top_left)
 for x_pos, style_caption, text_options in (
     (40, "suptitle", {"fontsize": 16, "weight": "bold"}),
     (150, "title", {"weight": "bold"}),
     (230, "text", {}),
     (300, "label", {"fontsize": 11, "color": "gray-600"}),
 ):
-    write(x_pos, 2658, "名前", **text_options)
-    code(x_pos, 2700, style_caption)
+    fig.text(x_pos, 2658, "名前", transform=from_top_left, **text_options)
+    fig.text(x_pos, 2700, style_caption, **code_style)
 for x_pos, latex_expr, math_caption in (
     (430, r"\begin{bmatrix} 1 & 2 \\ 3 & 4 \end{bmatrix}", "bmatrix"),
     (570, r"\mathcal{L}(\bm{w}) = \frac{1}{n} \sum_{i=1}^{n} \ell_i", "mathcal, bm"),
@@ -501,5 +505,5 @@ for x_pos, latex_expr, math_caption in (
         "underbrace, text",
     ),
 ):
-    write(x_pos, 2654, f"${latex_expr}$", fontsize=16, va="center")
-    code(x_pos, 2700, math_caption)
+    fig.text(x_pos, 2654, f"${latex_expr}$", fontsize=16, va="center", transform=from_top_left)
+    fig.text(x_pos, 2700, math_caption, **code_style)
