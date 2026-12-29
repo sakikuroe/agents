@@ -10,14 +10,12 @@ build.py からコンテナ内で呼び出される。標準出力には、書�
 
 import argparse
 import contextlib
-import functools
 import os
 import re
 import runpy
 import shutil
 import subprocess
 import sys
-import tempfile
 import traceback
 from pathlib import Path
 
@@ -25,7 +23,7 @@ import figstyle  # noqa: F401  # 読み込むだけで matplotlib の既定デ�
 import matplotlib.pyplot as plt
 import pypdfium2 as pdfium
 from layout_check import find_layout_problems
-from matplotlib.backends.backend_pgf import LatexError, LatexManager, _get_preamble
+from matplotlib.backends.backend_pgf import LatexError, _get_preamble
 from matplotlib.figure import Figure
 from preview import write_previews
 
@@ -117,13 +115,11 @@ def run_program(source_path: Path) -> list[Figure]:
     """`source_path` のグラフプログラムを実行し、生成された Figure を番号順のリストで返す。
 
     図が 1 つも作成されなかった場合は空リストを返す。副作用として、同一ディレクトリーの補助モジュールを
-    読み込めるよう `sys.path` の先頭に `source_path.parent` を追加し、高速化のため
-    `LatexManager.__init__` を `start_manager` に差し替え、プログラムの標準出力を標準エラー出力へ
-    切り替える。プログラムが `sys.exit(0)` または `sys.exit()` で終了した場合は正常終了とみなして
+    読み込めるよう `sys.path` の先頭に `source_path.parent` を追加し、プログラムの標準出力を
+    標準エラー出力へ切り替える。プログラムが `sys.exit(0)` または `sys.exit()` で終了した場合は正常終了とみなして
     図を回収し、それ以外の終了コードの場合はエラーを表示して終了する。
     """
     sys.path.insert(0, str(source_path.parent))
-    LatexManager.__init__ = start_manager
     with contextlib.redirect_stdout(sys.stderr):
         try:
             runpy.run_path(str(source_path), run_name="__main__")
@@ -132,19 +128,6 @@ def run_program(source_path: Path) -> list[Figure]:
             if exit_exc.code not in (0, None):
                 sys.exit(f"error: the script stopped with sys.exit({exit_exc.code!r})")
     return [plt.figure(figure_number) for figure_number in plt.get_fignums()]
-
-
-def start_manager(self: LatexManager) -> None:
-    """matplotlib の文字寸法計測用 `LatexManager` を初期化する代替メソッド。
-
-    matplotlib 標準の `__init__` から LuaLaTeX の起動確認のみを行う初回呼び出しを省いて高速化する。
-    一時ディレクトリーの作成とメトリクス取得のキャッシュ設定は標準実装と同一である。
-    """
-    self._tmpdir = tempfile.TemporaryDirectory()
-    self.tmpdir = self._tmpdir.name
-    # LuaLaTeX プロセスは初めて文字の寸法を計測する時点で遅延起動させる。
-    self.latex = None
-    self._get_box_metrics = functools.lru_cache(self._get_box_metrics)
 
 
 def typeset(figures: list[Figure], build_dir: Path) -> Path:
