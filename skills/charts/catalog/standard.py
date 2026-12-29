@@ -299,19 +299,10 @@ screens = ["検索", "一覧", "詳細", "会計", "履歴"]
 before_sec = [8.2, 6.1, 4.8, 7.4, 3.2]
 after_sec = [3.1, 2.6, 3.9, 2.2, 2.4]
 ax.hlines(screens, before_sec, after_sec, color="gray-300", linewidth=2)
-for times, color, state_label in (
-    (before_sec, "gray-400", "変更前"),
-    (after_sec, "blue", "変更後"),
-):
-    ax.plot(times, screens, "o", color=color, markersize=9)
-    label(
-        ax,
-        state_label,
-        (times[0], -0.5),
-        "above",
-        "blue" if color == "blue" else "gray-600",
-        gap=4,
-    )
+ax.plot(before_sec, screens, "o", color="gray-400", markersize=9)
+label(ax, "変更前", (before_sec[0], -0.5), "above", "gray-600", gap=4)
+ax.plot(after_sec, screens, "o", color="blue", markersize=9)
+label(ax, "変更後", (after_sec[0], -0.5), "above", "blue", gap=4)
 ax.set(xlabel="応答時間 (秒)", xlim=0)
 
 # ヒストグラム: サイコロ 4 個の和の分布を描き、20 以上の領域を青で強調する。
@@ -353,12 +344,10 @@ ax.set(xlabel="読む速さへの効果 (95% 信頼区間)")
 
 # 散布図: 2 つの正規分布クラスタを描画し、群名を近傍へ配置する。
 ax = sample("scatter")
-for hue, center, group_label, label_pos in (
-    ("blue", (-1, -0.6), "群 1", (-2.4, 0.9)),
-    ("red", (1.2, 0.8), "群 2", (2.4, -0.4)),
-):
-    ax.scatter(*rng.normal(center, 0.6, (60, 2)).T, color=hue, alpha=0.85)
-    label(ax, group_label, label_pos, "", hue)
+ax.scatter(*rng.normal((-1, -0.6), 0.6, (60, 2)).T, color="blue", alpha=0.85)
+label(ax, "群 1", (-2.4, 0.9), "", "blue")
+ax.scatter(*rng.normal((1.2, 0.8), 0.6, (60, 2)).T, color="red", alpha=0.85)
+label(ax, "群 2", (2.4, -0.4), "", "red")
 ax.set(xlabel="$x_1$", ylabel="$x_2$", xticks=range(-3, 4), yticks=range(-3, 4))
 
 # 減衰振動の曲線と包絡線: 1 周期後のピーク点と包絡線の数式へ注記を添える。
@@ -378,12 +367,10 @@ circle_angles = np.linspace(0, 2 * np.pi, 200)
 transform_matrix = np.array([[1.1, 0.5], [0.1, 0.7]])
 ax.plot(np.cos(circle_angles), np.sin(circle_angles), color="gray-300")
 ax.plot(*transform_matrix @ [np.cos(circle_angles), np.sin(circle_angles)], color="gray-400")
-for hue, column_vector, vector_label, label_side in (
-    ("blue", transform_matrix[:, 0], r"$\bm{a}_1$", "below"),
-    ("red", transform_matrix[:, 1], r"$\bm{a}_2$", "left"),
-):
-    arrow(ax, (0, 0), column_vector, hue)
-    label(ax, vector_label, column_vector / 2, label_side, hue, gap=4)
+arrow(ax, (0, 0), transform_matrix[:, 0], "blue")
+label(ax, r"$\bm{a}_1$", transform_matrix[:, 0] / 2, "below", "blue", gap=4)
+arrow(ax, (0, 0), transform_matrix[:, 1], "red")
+label(ax, r"$\bm{a}_2$", transform_matrix[:, 1] / 2, "left", "red", gap=4)
 
 # 等高線図と最適化軌跡: 楕円状の谷を `sequential_r` で塗り分け、ジグザグの収束経路を重ねる。
 ax = sample("contourf, contour")
