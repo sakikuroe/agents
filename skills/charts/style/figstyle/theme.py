@@ -4,10 +4,7 @@
 figstyle 共通の組版・配色設定が有効になる。
 """
 
-from collections.abc import Iterable
-
 import matplotlib
-import numpy as np
 from matplotlib import colors, cycler
 
 # ======== 色とテーマの定義 ========
@@ -84,51 +81,6 @@ def _color_names() -> dict[str, str]:
     }
 
 
-def _blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
-    """色列 `steps` の間を、知覚的な変化が均一な OKLab 色空間で 256 段階に補間して返す。
-
-    `at` は `steps` の各色を配置する位置 (0〜1 の昇順) で、`steps` と同じ長さを持つ必要がある。
-    戻り値は長さ 256 のリストであり、各要素は 0〜1 の範囲に収まる sRGB 3 要素配列である。
-    """
-    # Björn Ottosson による OKLab の公式変換行列 (https://bottosson.github.io/posts/oklab/)。
-    to_lms = np.array(
-        [
-            [0.41222, 0.53633, 0.05145],
-            [0.21190, 0.68070, 0.10740],
-            [0.08830, 0.28172, 0.62998],
-        ]
-    )
-    to_oklab = np.array(
-        [
-            [0.21045, 0.79362, -0.00407],
-            [1.97800, -2.42859, 0.45059],
-            [0.02590, 0.78277, -0.80868],
-        ]
-    )
-
-    # 入力色を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ直す。続けて LMS、OKLab の順に
-    # 変換し、L・a・b の 3 成分をそれぞれ線形補間する。
-    rgb = np.array([colors.to_rgb(step) for step in steps])
-    linear_rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-    oklab = np.cbrt(linear_rgb @ to_lms.T) @ to_oklab.T
-    interpolated_oklab = np.transpose(
-        [np.interp(np.linspace(0, 1, 256), at, channel) for channel in oklab.T]
-    )
-
-    # OKLab から逆変換して線形 RGB へ戻し、sRGB の色域外を [0, 1] へ丸めてから
-    # IEC 61966-2-1 規格の sRGB ガンマ符号化を適用する。
-    restored_linear = np.clip(
-        (interpolated_oklab @ np.linalg.inv(to_oklab).T) ** 3 @ np.linalg.inv(to_lms).T, 0, 1
-    )
-    return list(
-        np.where(
-            restored_linear <= 0.0031308,
-            12.92 * restored_linear,
-            1.055 * restored_linear ** (1 / 2.4) - 0.055,
-        )
-    )
-
-
 def _register_colormaps(sequence: str) -> None:
     """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。
 
@@ -143,8 +95,9 @@ def _register_colormaps(sequence: str) -> None:
         HUES["red"][deep],
     )
     colormaps = {
-        "sequential": _blend(_codes(sequence), np.linspace(0, 1, 11)),
-        "alert": _blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
+        "sequential": _codes(sequence),
+        # 数値は、各色を置く位置 (0〜1) である。
+        "alert": list(zip((0, 0.2, 0.45, 0.8, 1), alert_colors)),
         # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
         "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
     }
