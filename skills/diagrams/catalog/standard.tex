@@ -13,12 +13,10 @@
 %   - UML のように記法が定められている図では、ここに記す決まりよりも、その記法を優先する。
 \documentclass[tikz, border=20bp]{standalone}
 \usepackage{figstyle}
-% `\code{文字列}`: スタイル名やコマンド文字列をエスケープ不要の等幅体で出力する。
-\newcommand{\code}[1]{\ttfamily\detokenize{#1}}
 % `\group{行}{見出し}`: 左端の箱の左縁 (-48bp) にそろえて、各セクションの見出しを配置する。
 \newcommand{\group}[2]{\node[figure title, anchor=west] at ($(0,#1)+(-48bp,48bp)$) {#2};}
-% `\names{列}{行}{スタイル名}`: 見本要素の直下 (-44bp) にスタイル名を等幅体で添える。
-\newcommand{\names}[3]{\node[note, anchor=base] at ($(#1,#2)+(0,-44bp)$) {\code{#3}};}
+% `\names{列}{行}{スタイル名}`: 見本要素の直下 (-44bp) にスタイル名を等幅体で添える。`_` などの記号も、エスケープせずに書ける。
+\newcommand{\names}[3]{\node[note, anchor=base] at ($(#1,#2)+(0,-44bp)$) {\ttfamily\detokenize{#3}};}
 % `\boxsample{列}{行}{スタイル}{文字列}`: 指定スタイルの箱・印の見本とその名前を配置する。
 \newcommand{\boxsample}[4]{\node[style/.expanded={#3}] at (#1,#2) {#4}; \names{#1}{#2}{#3}}
 % `\linesample{列}{行}{スタイル}{途中ノード指定}`: 長さ 112bp の水平線見本とその名前を配置する。
@@ -100,11 +98,8 @@
 %   - 領域を入れ子にする場合は、内側の領域を先に、外側の領域を後に書く。
 %   - 要素のまとまりは余白と整列でも示せるため、`area` は、「社内と社外」のように境界そのものが結論に
 %     関わる場合に限って使用する。
-\foreach \areaCol/\areaStyle in {0/{area=名前}, 1/{area=名前, blue-light}} {
-  \coordinate (inside) at ($(\areaCol,-8.4)+(0,-4bp)$);
-  \node[style/.expanded=\areaStyle, fit=(inside), minimum width=96bp] {};}
-\names{0}{-8.4}{area=名前}
-\names{1}{-8.4}{area=名前, blue-light}
+\node[area=名前, fit={($(0,-8.4)+(0,-4bp)$)}, minimum width=96bp] {}; \names{0}{-8.4}{area=名前}
+\node[area=名前, blue-light, fit={($(1,-8.4)+(0,-4bp)$)}, minimum width=96bp] {}; \names{1}{-8.4}{area=名前, blue-light}
 \node[size=20] at (2,-8.4) {$a + \term{b}{b^2}$}; \node[highlight, fit=(b)] {}; \names{2}{-8.4}{highlight}
 \node[veil, minimum width=96bp, minimum height=44bp] at (3,-8.4) {名前}; \names{3}{-8.4}{veil}
 
@@ -116,6 +111,24 @@
 \node at (3,-9.8) {名前}; \node[note, anchor=base] at ($(3,-9.8)+(0,-44bp)$) {指定なし};
 \boxsample{4}{-9.8}{note}{名前}
 \boxsample{5}{-9.8}{blue-deep}{名前}
+
+% 図の中に置く表。
+\group{-11.2}{表}
+% 表の書き方:
+%   - 列の寄せ方は、文字を `l`、数値を `r` で指定する。表の幅は、内容に合わせて自動で決まる。
+%   - `\headrow`、`\totalrow`、`\highlightcell` は、適用する行またはセルの先頭に書く。
+%   - `\midrule`、`\grouprule`、`\cmidrule` は、線を引く位置の直前の `\\` の後に書く。
+\node[anchor=north west] (table) at ($(0,-11.2)+(-48bp,28bp)$) {\begin{figtable}{lrr}
+  \headrow & \SetCell[c=2]{c} 4 月 & \\ \cmidrule{2-3}
+  \headrow 名前 & 件数 & 割合 \\ \midrule
+  検索 & 42 & 70\% \\
+  登録 & \highlightcell{blue-light} 12 & 20\% \\ \grouprule
+  その他 & 6 & 10\% \\
+  \totalrow 合計 & 60 & 100\% \\
+\end{figtable}};
+% 表の高さを行数の 6 で割った位置に、その行または線を作るコマンド名を添える。
+\foreach \rowPosition/\commandName in {0.5/headrow, 1/cmidrule\{2-3\}, 2/midrule, 3.5/highlightcell\{blue-light\}, 4/grouprule, 5.5/totalrow}
+  \node[note, anchor=west] at ($(table.north east)!\rowPosition/6!(table.south east)+(14bp,0)$) {\ttfamily\textbackslash\commandName};
 
 \end{tikzpicture}
 \end{document}

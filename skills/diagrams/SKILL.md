@@ -62,11 +62,10 @@ description: >-
 
 | 知りたいこと | 参照先 |
 | :-- | :-- |
-| 箱、線、領域、色、文字の使い分けと、すべての図に共通する決まり | [standard.tex](./catalog/standard.tex) のコメント |
+| 箱、線、領域、色、文字、表の使い分けと、すべての図に共通する決まり | [standard.tex](./catalog/standard.tex) のコメント |
 | 濃紺と灰色のテーマ `business` への切り替えと、適した資料 | [business.tex](./catalog/business.tex) の冒頭 |
 | 2 ページ以上ある図のファイル名と、コンテナの準備 | [build.py](./scripts/build.py) の冒頭 |
 | LaTeX のパッケージの追加方法 | [Containerfile](./container/Containerfile) の `tlmgr install` の上 |
-| 図の中に置く表の書き方 | [figstyle.sty](./style/figstyle.sty) の「表」の見出しの下 |
 | 構成図で、処理の完了を待つ部分と待たない部分を区別する見本 | [upload-queue.tex](./examples/upload-queue.tex) |
 | シーケンス図で、やり取りの順番と処理中の期間を示す見本 | [token-refresh.tex](./examples/token-refresh.tex) |
 | 工程表で、期間と進み具合を示す見本 | [release-plan.tex](./examples/release-plan.tex) |
