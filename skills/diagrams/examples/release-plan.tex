@@ -1,4 +1,4 @@
-% 決済の遅れを見込んでも、3 つの機能は 8 週目の変更禁止期間に入る前にそろうことを示す工程表の見本図。
+% 決済の実装が 1 週延びても、3 つの機能は 8 週目の変更禁止期間に入る前にそろうことを示す工程表の見本図。
 \documentclass[tikz, border=16bp]{standalone}
 \usepackage{figstyle}
 \begin{document}
@@ -14,12 +14,14 @@
   \node[anchor=west] at (-1,-\row) {\feature};
 
 % 各工程は「行/開始週/終了週/スタイル/工程名」の形式で記述する。
-% 進行中の作業は、全体期間の淡い帯 (`-mid`) の上に現在時点 `\currentWeek` までの濃い帯 (`-main`) を重ねる。
+% 工程の種類は帯の中の名前で分かるため、色は進み具合 (終わった分は `blue-main`、残りは `blue-mid`) だけを表す。
+% 結論に関わる、実装が延びる見込みの 1 週間だけを `red-main` にして、最初に目に入るようにする。
+% 進行中の作業は、全体期間の淡い帯の上に、現在時点 `\currentWeek` までの濃い帯を重ねる。
 \def\currentWeek{3.7}
 \foreach \row/\startWeek/\endWeek/\barStyle/\taskName in {
-    0/0/1/blue-main/設計, 0/1/3/green-main/実装, 0/3/4/purple-mid/, 0/3/\currentWeek/purple-main/検証,
-    1/0/1.5/blue-main/設計, 1/1.5/4.5/green-mid/, 1/1.5/\currentWeek/green-main/実装, 1/4.5/5.5/hatched/1 週遅れ, 1/5.5/6.5/purple-mid/検証,
-    2/2/3/blue-main/設計, 2/3/5/green-mid/, 2/3/\currentWeek/green-main/実装, 2/5/6/purple-mid/検証}
+    0/0/1/blue-main/設計, 0/1/3/blue-main/実装, 0/3/4/blue-mid/, 0/3/\currentWeek/blue-main/検証,
+    1/0/1.5/blue-main/設計, 1/1.5/4.5/blue-mid/, 1/1.5/\currentWeek/blue-main/実装, 1/4.5/5.5/red-main/+1 週, 1/5.5/6.5/blue-mid/検証,
+    2/2/3/blue-main/設計, 2/3/5/blue-mid/, 2/3/\currentWeek/blue-main/実装, 2/5/6/blue-mid/検証}
   \node[bar, style/.expanded=\barStyle, fit={(\startWeek,-\row) (\endWeek,-\row)}] {\taskName};
 
 % 公開マイルストーン、最終工程からの依存矢印、現在時点を示す縦線、および凡例を配置する。
@@ -27,6 +29,6 @@
 \draw[flow] (6.5,-1) -| (release);
 \draw[guide, gray-700] (\currentWeek,0.6) -- node[pos=1, below] {今日} (\currentWeek,-3.6);
 
-\figlegend{{bar, gray-600}/終わった分, {bar, gray-200}/残り}
+\figlegend{{bar, blue-main}/終わった分, {bar, blue-mid}/残り, {bar, red-main}/実装が延びる見込みの分}
 \end{tikzpicture}
 \end{document}
