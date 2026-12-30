@@ -1,4 +1,11 @@
 % ソート済み配列から 55 を二分探索で絞り込む過程を 4 ページの段階図として描く見本図。
+%
+% `steps` 環境の中に完成形を 1 つだけ描き、要素ごとに、表示を始める段階や見た目が変わる段階を指定する。
+%     表示を始める段階      `\begin{scope}[from step=2]`。数式の一部では `\fromstep{2}{式}`
+%     途中で変わる見た目    `when={\step=2}{blue-main}`
+%     1 つの段階だけの表示  `\ifnum\step=2\relax` と `\fi` で囲む
+%     段階とともに動く位置  現在の段階を表す `\step` から計算する
+% どのページも同じ大きさになり、まだ表示していない要素の場所も空けておくため、ページをめくっても図がずれない。
 \documentclass[tikz, border=16bp]{standalone}
 \usepackage{figstyle}
 \begin{document}

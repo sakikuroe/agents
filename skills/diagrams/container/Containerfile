@@ -32,6 +32,7 @@ RUN apt-get update \
   && rm -rf /tmp/texlive
 
 # 上記のコレクションに含まれない追加パッケージを導入する。必要なパッケージが増えた場合はここへ追記する。
+# 変更した内容は、次に build.py を実行した際に自動でコンテナへ反映される。
 # haranoaji は図の組版には直接使用しないが、luatexja が起動時に既定の和文フォントとして読み込むため必須である。
 RUN /usr/local/texlive/bin/*/tlmgr install haranoaji latexmk lete-sans-math luatexja \
   && /usr/local/texlive/bin/*/tlmgr path add

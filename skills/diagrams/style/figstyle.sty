@@ -5,6 +5,8 @@
 %
 % `\usepackage[business]{figstyle}` を指定すると business テーマへ切り替わる。スタイル名と寸法は
 % 維持され、色の値と角・影・線の形状のみが変化する。
+%
+% 書体も設定するため、図を載せる LaTeX の文書では読み込まない。読み込むと本文の書体まで変わる。
 \NeedsTeXFormat{LaTeX2e}
 \ProvidesPackage{figstyle}[2026/12/22 TikZ figure style]
 
@@ -295,6 +297,7 @@
 
 %% ======== 表 ========
 % `\begin{figtable}{列指定} ... \end{figtable}`: ノード内に配置する表環境。幅は内容から自動決定される。
+% 例: `\node {\begin{figtable}{lrr} \headrow 名前 & 件数 & 割合 \\ \midrule 検索 & 42 & 70\% \\ \end{figtable}};`
 % 支柱と上下余白により 1 行の高さは 41bp となり、左右両端の列にも列間と同じ 11.5bp の余白を確保する。
 \RequirePackage{tabularray}
 \NewTblrEnviron{figtable}
