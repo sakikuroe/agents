@@ -96,21 +96,6 @@ def _row_areas(text: Text, renderer: RendererBase) -> list[Bbox]:
     ]
 
 
-def _name(text: Text) -> str:
-    """警告文へ埋め込むため、`text` の内容を 1 行の文字列へ整形して返す。"""
-    return " ".join(text.get_text().split())
-
-
-def _contains(outer: Bbox, inner: Bbox) -> bool:
-    """`inner` が `outer` の内側に収まっているかを返す。境界が一致する場合も True とする。"""
-    return (
-        outer.x0 <= inner.x0
-        and inner.x1 <= outer.x1
-        and outer.y0 <= inner.y0
-        and inner.y1 <= outer.y1
-    )
-
-
 def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
     """図外へのはみ出しと文字どうしの重なりを検査し、警告文のリストを返す。
 
@@ -122,15 +107,17 @@ def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
         -px_per_pt, -px_per_pt, figure.bbox.x1 + px_per_pt, figure.bbox.y1 + px_per_pt
     )
     problems = [
-        f'the text "{_name(text)}" sticks out of the figure'
+        f"the text {text.get_text()!r} sticks out of the figure"
         for text, row_bbox in rows
-        if not _contains(page_bbox, row_bbox)
+        if not (page_bbox.contains(*row_bbox.min) and page_bbox.contains(*row_bbox.max))
     ]
 
     # 同一 Text オブジェクトに属する別行どうしは重なり検査の対象外とする。
     for first, second in combinations(rows, 2):
         if first.text is not second.text and first.area.overlaps(second.area):
-            problems.append(f'the texts "{_name(first.text)}" and "{_name(second.text)}" overlap')
+            problems.append(
+                f"the texts {first.text.get_text()!r} and {second.text.get_text()!r} overlap"
+            )
     return problems
 
 
@@ -237,14 +224,15 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
                     marks.append(mark)
         if any(_touches(mark, patch_bbox if bbox_patch else row_bbox) for mark in marks):
             problems.append(
-                f'a line, a point, an arrow or the edge of a shape touches the text "{_name(text)}"'
+                f"a line, a point, an arrow or the edge of a shape touches the text {text.get_text()!r}"
             )
 
         # 棒の内側に完全に収まっている文字は判読できるため、縁をまたぐ場合のみを警告する。
         for bar in bars:
             bar_bbox = bar.get_window_extent(renderer)
-            if row_bbox.overlaps(bar_bbox) and not _contains(bar_bbox, row_bbox):
-                problems.append(f'the text "{_name(text)}" crosses the edge of a bar')
+            is_inside = bar_bbox.contains(*row_bbox.min) and bar_bbox.contains(*row_bbox.max)
+            if row_bbox.overlaps(bar_bbox) and not is_inside:
+                problems.append(f"the text {text.get_text()!r} crosses the edge of a bar")
     return problems
 
 
@@ -285,7 +273,7 @@ def _check_names(rows: list[Row]) -> list[str]:
                 )
         # 距離差がわずかな配置まで誤検出しないよう、本来の点までの距離の 3/4 未満の別点に限定する。
         problems += [
-            f'the name "{_name(annotation)}" is closer to the point of "{_name(other_annotation)}"'
+            f"the name {annotation.get_text()!r} is closer to the point of {other_annotation.get_text()!r}"
             for other_annotation, distance in distances.items()
             if distance < 0.75 * distances[annotation]
         ]
@@ -309,7 +297,7 @@ def _check_leaders(rows: list[Row]) -> list[str]:
         nearest_text = min(distances, key=distances.get)
         if distances[nearest_text] < distances[text]:
             problems.append(
-                f'the line from the text "{_name(text)}" ends closer to "{_name(nearest_text)}"'
+                f"the line from the text {text.get_text()!r} ends closer to {nearest_text.get_text()!r}"
                 ' (pass "patchA": None in arrowprops)'
             )
     return problems
