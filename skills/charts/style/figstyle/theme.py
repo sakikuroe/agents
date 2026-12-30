@@ -243,12 +243,12 @@ matplotlib.rcParams.update(
         "axes.formatter.useoffset": False,
         "axes.formatter.limits": (-12, 12),
         "date.autoformatter.year": "%Y 年",
-        # 何年・何月・何日の目盛りかが分かるよう、2 行目に 1 つ上の単位を付ける。
-        # 目盛りの多い軸で隣と重なるのを防ぐため、月の下の年は数字だけにする。
+        # 何年・何月・何日の目盛りかが分かるよう、月には年を、日には月を、時刻には月日を添える。
+        # 目盛りの多い軸で隣と重なるのを防ぐため、年と月日は 2 行目に書き、年は数字だけにする。
         "date.autoformatter.month": "%-m 月\n%Y",
-        "date.autoformatter.day": "%-d 日\n%-m 月",
-        "date.autoformatter.hour": "%-H:%M\n%-d 日",
-        "date.autoformatter.minute": "%-H:%M\n%-d 日",
+        "date.autoformatter.day": "%-m/%-d",
+        "date.autoformatter.hour": "%-H:%M\n%-m/%-d",
+        "date.autoformatter.minute": "%-H:%M\n%-m/%-d",
         "lines.linewidth": 1.75,
         "lines.markersize": 6,
         "lines.solid_capstyle": "round",
