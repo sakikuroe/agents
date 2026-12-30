@@ -11,14 +11,17 @@ description: GitHub のプルリクエスト (PR) を作成する手順と、題
 
 ## 手順 1: ブランチの状態を確認する
 
-次のコマンドを実行し、未コミットの変更、PR に含まれるコミット、同一のブランチから作成されてオープンしている PR の有無を確認してください。ユーザーからの指定がない場合は、既定のブランチをマージ先とします。以降の例では、マージ先を `main`、PR を作成するブランチを `add-login` としているため、実際の名前に置き換えてください。
+次のコマンドを実行し、既定のブランチ、未コミットの変更、現在のブランチから作成された PR、PR に含まれるコミットを確認してください。ユーザーからの指定がない場合は、オープンしている PR があればその PR のマージ先 (`baseRefName`) を、なければ既定のブランチをマージ先とします。以降の例では、マージ先を `main`、PR を作成するブランチを `add-login` としているため、実際の名前に置き換えてください。
 
 ```bash
+gh repo view --json defaultBranchRef -q .defaultBranchRef.name
 git fetch origin
 git status --short --branch
+gh pr view --json number,title,state,baseRefName,url
 git log --oneline origin/main..HEAD
-gh pr list --head "$(git branch --show-current)" --json number,title,baseRefName,url
 ```
+
+`gh pr view` は、他人がフォークから同じ名前のブランチで作成した PR を除いて、現在のブランチの PR を表示し、該当する PR がない場合はエラーで終了します。マージまたはクローズされた PR も表示されるため、`state` が `OPEN` の場合にのみ、PR がオープンしていると判断してください。
 
 確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
 
