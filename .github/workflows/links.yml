@@ -1,0 +1,26 @@
+name: Links
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Markdown の中の、リポジトリのファイルと見出しへのリンクを確かめる。
+      # 外のサイトへのリンクは、相手のサイトの都合で失敗することがあるので確かめない (--offline)。
+      - uses: lycheeverse/lychee-action@e7477775783ea5526144ba13e8db5eec57747ce8 # v2.9.0
+        with:
+          lycheeVersion: v0.24.2
+          args: >-
+            --offline --no-progress --include-fragments
+            --exclude-path skills/rust/api-guidelines
+            --exclude-path skills/rust/styleguide
+            './**/*.md'

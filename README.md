@@ -12,3 +12,5 @@ AI エージェントで使うファイルを管理するリポジトリです�
 - `skills/rust/api-guidelines/`: The Rust Project Developers が公開している [Rust API Guidelines](https://github.com/rust-lang/api-guidelines/tree/97a0969cb07fe4cabb0eed8a56234053f47d83dc) です。[MIT License](skills/rust/api-guidelines/LICENSE-MIT) と [Apache License 2.0](skills/rust/api-guidelines/LICENSE-APACHE) のいずれかを選択して利用できます。
 
 各ファイルの著作権者とライセンスは、[REUSE](https://reuse.software/) の形式で `REUSE.toml` などに記載しています。
+
+スキルの実行時に取得される外部のソフトウェアやフォントには、それぞれのライセンスが適用されます。

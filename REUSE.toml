@@ -2,8 +2,12 @@ version = 1
 
 [[annotations]]
 path = [
+    ".github/workflows/links.yml",
     ".github/workflows/reuse.yml",
+    ".github/workflows/ruff.yml",
     "README.md",
+    "ruff.toml",
+    "skills/charts/**",
     "skills/commit/**",
     "skills/issue/**",
     "skills/pull-request/**",

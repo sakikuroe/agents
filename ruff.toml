@@ -1,0 +1,2 @@
+line-length = 100
+extend-exclude = ["skills/rust/api-guidelines", "skills/rust/styleguide"]
