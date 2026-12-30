@@ -76,6 +76,7 @@ RUN apt-get update \
 # グラフ描画用の Python 仮想環境を構築する。
 # pip install の 1 行目が直接使用するパッケージ、2 行目以降がそれらの推移的依存パッケージである。
 # グラフ用プログラムで必要なパッケージを追加する際は、新たな依存パッケージも含めてすべて版を固定する。
+# 変更した内容は、次に build.py を実行した際に自動でコンテナへ反映される。
 RUN apt-get update \
   && apt-get install -y --no-install-recommends python3-venv \
   && rm -rf /var/lib/apt/lists/* \
