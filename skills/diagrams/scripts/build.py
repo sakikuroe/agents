@@ -6,22 +6,23 @@
 # [tool.uv]
 # exclude-newer = "2026-12-22T00:00:00Z"
 # ///
-"""TikZ の図ソース (.tex) を組版し、同じディレクトリーに PDF を出力するスクリプト。
+"""TikZ の図ソース (.tex) を組版し、`--format` で選んだ形式の図を同じディレクトリーに出力するスクリプト。
 
-処理の流れは次の 4 段階で構成する。
+図の形式は PDF、SVG、PNG から 1 つ以上を選ぶ。処理の流れは次の 4 段階で構成する。
     1. LaTeX とフォントを含むコンテナを用意する (container/Containerfile)。
     2. コンテナ内で latexmk (LuaLaTeX) を実行し、PDF を生成する。見た目は style/figstyle.sty が定める。
-    3. 目視確認用の PNG 画像を生成し、そのパスを標準出力へ表示する (preview.py)。
-    4. PDF の描画結果から配置の乱れを検出し、該当があれば警告を標準エラー出力へ表示する (layout_check.py)。
+    3. 出来を確かめるための PNG 画像を生成し (preview.py)、配置の乱れがあれば警告を標準エラー出力へ
+       表示する (layout_check.py)。どの形式を選んだ場合も必ず行う。
+    4. 選ばれた形式の図を、組版した PDF から書き出す。
 
 確認用画像および中間ファイルは、ソースと同じディレクトリー内の .cache/ に保存する。.cache/ は git の
 管理対象から自動で除外される。
 
-2 ページ以上ある図では、PDF は 1 つのファイルのままで、SVG と確認用画像は `binary-search-1` のように番号の
-付いたファイルに分かれる。
+2 ページ以上ある図では、PDF は 1 つのファイルのままで、SVG、PNG、確認用画像は `binary-search-1` のように
+番号の付いたファイルに分かれる。
 
-以前に書き出したファイルは削除しない。ページを減らした場合や、`--svg` を付けずに作り直した場合は、古い
-内容の SVG が残るため、不要であれば利用者が削除する。
+以前に書き出した図は削除しない。ページを減らした場合や、前回と異なる形式を選んで作り直した場合は、古い
+内容の図が残るため、不要であれば利用者が削除する。
 
 実行には podman と uv を使用する。コンテナは初回の実行時に構築し、10 分程度かかる。Containerfile を変更した
 場合は次の実行時に自動で更新され、`--rebuild` を付けると最初から作り直される。
@@ -47,6 +48,8 @@ SKILL_DIR = Path(__file__).resolve().parent.parent
 # LaTeX とフォントを収めたコンテナのイメージ名。
 # 利用者が別用途で持つ一般的な名前のイメージを上書きしないよう、接頭辞 skill- を付与している。
 IMAGE = "skill-diagrams:latest"
+# 確認用画像の倍率。1bp を 2 画素で描画し、小さな文字まで読み取れる大きさにする。
+PREVIEW_SCALE = 2
 
 
 def parse_arguments() -> argparse.Namespace:
@@ -56,27 +59,30 @@ def parse_arguments() -> argparse.Namespace:
     案内を表示してプロセスを終了する。
     """
     parser = argparse.ArgumentParser(
-        description="Build a TikZ figure (.tex) into a PDF, and make images to check it by eye.",
+        description="Build a TikZ figure (.tex) into PDF, SVG, or PNG, and check its layout.",
         epilog=(
-            "The PDF is written next to the figure. The images and intermediate files go to .cache/\n"
-            "in the same folder.\n\n"
+            "The figure is written next to the source. Images to check it with and intermediate files\n"
+            "go to .cache/ in the same folder.\n\n"
             "examples:\n"
-            "  %(prog)s path/to/figure.tex\n"
-            "  %(prog)s --svg --scale 3 path/to/figure.tex"
+            "  %(prog)s --format pdf path/to/figure.tex\n"
+            "  %(prog)s --format svg --format png path/to/figure.tex"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("source", type=Path, help="the figure (a .tex file)")
     parser.add_argument(
-        "--svg",
-        action="store_true",
-        help="also write an SVG next to the figure (text becomes shapes)",
+        "--format",
+        dest="formats",
+        action="append",
+        choices=["pdf", "svg", "png"],
+        required=True,
+        help="format of the figure; repeat it to write several (text in an SVG becomes shapes)",
     )
     parser.add_argument(
         "--scale",
         type=float,
         default=2,
-        help="scale of the images; 1 makes 1bp one pixel (default: 2)",
+        help="scale of the PNG figure; 1 makes 1bp one pixel (default: 2)",
     )
     parser.add_argument(
         "--rebuild",
@@ -142,9 +148,9 @@ def container_command(source_path: Path, image_id: str) -> list[str]:
 
 
 def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
-    """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、同じディレクトリーに置いた PDF のパスを返す。
+    """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、`build_dir` に出力された PDF のパスを返す。
 
-    中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。フォントにない文字がある場合は
+    `build_dir` は初期化した上で使用し、中間ファイルもすべてそこへ書き出す。フォントにない文字がある場合は
     警告を標準エラー出力へ表示して処理を継続する。コンテナ起動や組版に失敗した場合はログの末尾を
     表示して終了する。
     """
@@ -168,21 +174,19 @@ def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     for line in sorted(set(re.findall(r"Missing character: .*", log_text))):
         print(f"warning: {line}", file=sys.stderr)
 
-    pdf_path = source_path.with_suffix(".pdf")
-    shutil.copyfile(build_dir / pdf_path.name, pdf_path)
-    return pdf_path
+    return build_dir / f"{source_path.stem}.pdf"
 
 
-def report(pdf_path: Path, work_dir: Path, *, scale: float) -> list[str]:
+def report(pdf_path: Path, work_dir: Path) -> list[str]:
     """`pdf_path` の寸法と確認用 PNG の案内を標準出力へ、配置チェックの警告を標準エラー出力へ表示する。
 
     確認用 PNG は `work_dir` に書き出す。戻り値はページごとの名前 (拡張子を除いたファイル名) のリストであり、
-    確認用 PNG および SVG のファイル名決定に使用する。
+    SVG と PNG の図のファイル名にも使用する。
     """
     with pdfium.PdfDocument(pdf_path) as document:
         # 先頭ページの寸法をポイント単位 (1/72 インチ) からミリメートルへ換算して表示する。
         width_mm, height_mm = (side / 72 * 25.4 for side in document[0].get_size())
-        print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
+        print(f"size: {width_mm:.0f} x {height_mm:.0f} mm")
 
         # 複数ページの場合は 1 始まりの連番を付与する。
         page_names = [pdf_path.stem]
@@ -190,7 +194,7 @@ def report(pdf_path: Path, work_dir: Path, *, scale: float) -> list[str]:
             page_names = [
                 f"{pdf_path.stem}-{page_number}" for page_number in range(1, len(document) + 1)
             ]
-        print(write_previews(document, page_names, work_dir, scale=scale))
+        print(write_previews(document, page_names, work_dir, scale=PREVIEW_SCALE))
 
         # 各ページの配置の乱れを検査し、検出された警告をページ番号付きで標準エラー出力へ出力する。
         for page_number, page in enumerate(document, 1):
@@ -199,36 +203,52 @@ def report(pdf_path: Path, work_dir: Path, *, scale: float) -> list[str]:
     return page_names
 
 
-def write_svgs(pdf_path: Path, page_names: list[str], image_id: str) -> list[Path]:
-    """`pdf_path` の各ページを `<name>.svg` として `pdf_path` と同じディレクトリーへ書き出し、パスのリストを返す。
+def write_figures(
+    pdf_path: Path,
+    source_path: Path,
+    page_names: list[str],
+    image_id: str,
+    *,
+    formats: list[str],
+    scale: float,
+) -> list[Path]:
+    """`pdf_path` を `formats` の各形式で `source_path` と同じディレクトリーへ書き出し、パスのリストを返す。
 
-    変換にはコンテナ内の `pdftocairo` を使用する。変換に失敗した場合はエラーを表示して終了する。
+    PDF は 1 つのファイル、SVG と PNG はページごとに `page_names` の名前を付けたファイルになる。`scale` は
+    PNG の 1bp あたりの画素数を表す。SVG への変換に失敗した場合はエラーを表示して終了する。
     """
-    # pdftocairo は 1 回の呼び出しで 1 ページのみ SVG 化するため、コンテナ内のシェルループで一括処理する。
-    convert_script = """
-        pdf=$1; shift
-        page=1
-        for svg; do
-            pdftocairo -svg -f "$page" -l "$page" "$pdf" "$svg" || exit
-            page=$((page + 1))
-        done
-    """
-    svg_paths = [pdf_path.with_name(f"{name}.svg") for name in page_names]
-    command = [
-        *container_command(pdf_path, image_id),
-        "sh",
-        "-c",
-        convert_script,
-        "sh",
-        str(pdf_path),
-    ]
-    # 失敗時に自前のエラー文言で終了させるため check=False とする。
-    result = subprocess.run(
-        [*command, *map(str, svg_paths)], capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        sys.exit(f"error: failed to write the SVG\n{result.stderr}")
-    return svg_paths
+    figure_paths: list[Path] = []
+
+    if "pdf" in formats:
+        figure_paths.append(source_path.with_suffix(".pdf"))
+        shutil.copyfile(pdf_path, figure_paths[-1])
+
+    if "svg" in formats:
+        svg_paths = [source_path.with_name(f"{name}.svg") for name in page_names]
+        # pdftocairo は 1 回の呼び出しで 1 ページのみ SVG 化するため、コンテナ内のシェルループで一括処理する。
+        convert_script = """
+            pdf=$1; shift
+            page=1
+            for svg; do
+                pdftocairo -svg -f "$page" -l "$page" "$pdf" "$svg" || exit
+                page=$((page + 1))
+            done
+        """
+        command = container_command(source_path, image_id)
+        command += ["sh", "-c", convert_script, "sh", str(pdf_path), *map(str, svg_paths)]
+        # 失敗時に自前のエラー文言で終了させるため check=False とする。
+        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        if result.returncode:
+            sys.exit(f"error: failed to write the SVG\n{result.stderr}")
+        figure_paths += svg_paths
+
+    if "png" in formats:
+        with pdfium.PdfDocument(pdf_path) as document:
+            for page, name in zip(document, page_names, strict=True):
+                figure_paths.append(source_path.with_name(f"{name}.png"))
+                page.render(scale=scale).to_pil().save(figure_paths[-1])
+
+    return figure_paths
 
 
 def main() -> None:
@@ -255,11 +275,15 @@ def main() -> None:
     if not (cache_dir / ".gitignore").exists():
         (cache_dir / ".gitignore").write_text("*\n")
 
-    # PDF を組版し、確認用画像・配置警告・SVG を出力する。
+    # 図を組版し、確認用画像と配置の警告を出力する。
     pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
-    page_names = report(pdf_path, work_dir, scale=args.scale)
-    if args.svg:
-        print(*write_svgs(pdf_path, page_names, image_id), sep="\n")
+    page_names = report(pdf_path, work_dir)
+
+    # 選ばれた形式の図をソースと同じディレクトリーへ書き出し、そのパスを表示する。
+    for figure_path in write_figures(
+        pdf_path, source_path, page_names, image_id, formats=args.formats, scale=args.scale
+    ):
+        print(f"figure: {figure_path}")
 
 
 if __name__ == "__main__":
