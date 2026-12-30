@@ -6,7 +6,7 @@
 
 import ctypes
 import math
-from collections.abc import Callable, Iterator
+from collections.abc import Callable
 from dataclasses import dataclass
 from typing import NamedTuple
 
@@ -106,19 +106,19 @@ class Rect:
 
 
 class Span(NamedTuple):
-    """同一行で書体・文字サイズ・色が連続する文字列のまとまり。"""
+    """同一行で書体と文字サイズが連続する文字列のまとまり。"""
 
     # スパンに含まれる文字列。
     text: str
     # PDF フォント名。
     font: str
-    # 文字サイズ (単位は 1/72 インチ)。
+    # 文字サイズ (変換行列の拡大率適用後、単位は 1/72 インチ)。
     size: float
-    # 先頭文字のベースライン原点座標。
-    origin: Point
-    # 送り幅基準の左端 x 座標。
+    # ベースラインの y 座標。
+    baseline: float
+    # 左端の x 座標。
     left: float
-    # 送り幅基準の右端 x 座標。
+    # 右端の x 座標。
     right: float
 
 
@@ -142,125 +142,76 @@ class Drawing(NamedTuple):
     width: float | None
 
 
+def _page_matrix(page_obj: pdfium.PdfObject) -> pdfium.PdfMatrix:
+    """`page_obj` の座標をページの座標へ写す変換行列を返す。
+
+    Form XObject の内部に入れ子になっている場合は、内側から外側へ変換行列を順に掛け合わせる。
+    """
+    matrix = page_obj.get_matrix()
+    parent_form = page_obj.container
+    while parent_form:
+        matrix = matrix.multiply(parent_form.get_matrix())
+        parent_form = parent_form.container
+    return matrix
+
+
+def _scale(matrix: pdfium.PdfMatrix) -> float:
+    """`matrix` による長さの拡大率を、線形部分の行列式の絶対値 |ad - bc| の平方根として返す。"""
+    a, b, c, d, _, _ = matrix.get()
+    return math.sqrt(abs(a * d - b * c))
+
+
 # ======== 文字の抽出 ========
 
 
-def _read_chars(text_page: fpdf.FPDF_TEXTPAGE) -> Iterator[tuple[int, str]]:
-    """`text_page` から `(文字インデックス, 文字)` を順に生成する。
-
-    PDFium は UTF-16 コード単位で文字を返すため、上位・下位サロゲートの組は 1 文字へ合成して
-    上位サロゲートのインデックスで返し、孤立サロゲートは置換文字 (U+FFFD) へ置き換える。
-    """
-    char_count = fpdf.FPDFText_CountChars(text_page)
-    char_index = 0
-    while char_index < char_count:
-        code_unit = fpdf.FPDFText_GetUnicode(text_page, char_index)
-        low_surrogate = (
-            fpdf.FPDFText_GetUnicode(text_page, char_index + 1)
-            if char_index + 1 < char_count
-            else 0
-        )
-        # UTF-16 の上位サロゲート (0xD800〜0xDBFF) と下位サロゲート (0xDC00〜0xDFFF) を合成する。
-        if 0xD800 <= code_unit < 0xDC00 and 0xDC00 <= low_surrogate < 0xE000:
-            yield (
-                char_index,
-                chr(0x10000 + ((code_unit - 0xD800) << 10) + (low_surrogate - 0xDC00)),
-            )
-            char_index += 2
-        else:
-            yield (
-                char_index,
-                chr(code_unit) if not 0xD800 <= code_unit < 0xE000 else "\N{REPLACEMENT CHARACTER}",
-            )
-            char_index += 1
-
-
-def _rgba(getter: Callable[..., int], *args: object) -> tuple[int, ...] | None:
-    """PDFium の色取得関数 `getter` を呼び出し、0〜255 の `(R, G, B, A)` タプルを返す。失敗時は None。"""
-    channels = [ctypes.c_uint() for _ in range(4)]
-    if not getter(*args, *map(ctypes.byref, channels)):
-        return None
-    return tuple(channel.value for channel in channels)
-
-
-def _char_style(
-    text_page: fpdf.FPDF_TEXTPAGE, index: int, page_height: float
-) -> tuple[str, float, tuple[int, ...], Point, float, float]:
-    """`index` 番目の文字の `(フォント名, サイズ, RGBA, ベースライン原点, 左端 x, 右端 x)` を返す。
-
-    色が取得できない場合は不透明な黒 `(0, 0, 0, 255)` として扱う。
-    """
-    font_name_buf = ctypes.create_string_buffer(256)
-    fpdf.FPDFText_GetFontInfo(text_page, index, font_name_buf, len(font_name_buf), None)
-    font_size = fpdf.FPDFText_GetFontSize(text_page, index)
-    color = _rgba(fpdf.FPDFText_GetFillColor, text_page, index) or (0, 0, 0, 255)
-    origin_x, origin_y = ctypes.c_double(), ctypes.c_double()
-    fpdf.FPDFText_GetCharOrigin(text_page, index, ctypes.byref(origin_x), ctypes.byref(origin_y))
-    char_box = fpdf.FS_RECTF()
-    fpdf.FPDFText_GetLooseCharBox(text_page, index, ctypes.byref(char_box))
-    # PDF の左下原点 y をページ高さから引き、左上原点へ変換する。
-    origin = Point(origin_x.value, page_height - origin_y.value)
-    return (
-        font_name_buf.value.decode(errors="replace"),
-        font_size,
-        color,
-        origin,
-        char_box.left,
-        char_box.right,
-    )
-
-
 def read_spans(page: pdfium.PdfPage) -> list[Span]:
-    """`page` 上の文字を同一書式・同一行の `Span` にまとめて PDF の記述順で返す。
+    """`page` 上の文字を同一書式・同一行の `Span` にまとめて PDF の描画順で返す。
 
-    直前の文字と書体・色・サイズ (差 0.01bp 未満) が一致し、ベースラインのずれが文字サイズの
-    10% 以下かつ文字間隔が文字サイズ以下であれば同一 `Span` へ連結する。PDFium が補完生成した
-    空白は直前の `Span` へ含め、改行では現在の `Span` を閉じる。文字がないページでは空リストを返す。
+    PDF では 1 つの語が複数のテキストオブジェクトに分かれることがある。直前と書体・サイズ
+    (差 0.01bp 未満) が一致し、ベースラインのずれが文字サイズの 10% 以下かつ間隔が文字サイズ以下で
+    あれば、同一 `Span` へ連結する。空白のみのオブジェクトは除外する。
     """
-    text_page = fpdf.FPDFText_LoadPage(page.raw)
-    try:
-        page_height = page.get_height()
-        spans: list[Span] = []
-        # 末尾 Span の塗り色 (RGBA 0〜255)。Span 自体には保持しないため連結判定用に控えておく。
-        last_color = None
-        # 末尾 Span へ後続文字を連結できる状態かを示すフラグ。
-        is_open = False
-        for char_index, char in _read_chars(text_page):
-            # PDFium が字間や行末に自動挿入した文字は、改行で区切り、空白のみ連結中スパンへ加える。
-            if fpdf.FPDFText_IsGenerated(text_page, char_index):
-                if char in "\r\n":
-                    is_open = False
-                elif is_open and char == " ":
-                    spans[-1] = spans[-1]._replace(text=spans[-1].text + char)
-                continue
+    spans: list[Span] = []
+    text_page = page.get_textpage()
+    for text_obj in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_TEXT], textpage=text_page):
+        text = text_obj.extract()
+        if not text.strip():
+            continue
+        matrix = _page_matrix(text_obj)
+        font_name = text_obj.get_font().get_base_name()
+        font_size = text_obj.get_font_size() * _scale(matrix)
+        baseline = page.get_height() - matrix.f
+        left, _, right, _ = text_obj.get_bounds()
 
-            font_name, font_size, char_color, origin, left, right = _char_style(
-                text_page, char_index, page_height
+        if (
+            spans
+            and font_name == spans[-1].font
+            and abs(font_size - spans[-1].size) < 0.01
+            and abs(baseline - spans[-1].baseline) <= 0.1 * font_size
+            and left - spans[-1].right <= font_size
+        ):
+            spans[-1] = spans[-1]._replace(
+                text=spans[-1].text + text,
+                left=min(spans[-1].left, left),
+                right=max(spans[-1].right, right),
             )
-            prev_span = spans[-1] if is_open else None
-            # 同一書式・同一行で十分に近接した文字なら直前の Span を延長し、そうでなければ新規作成する。
-            if (
-                prev_span
-                and (font_name, char_color) == (prev_span.font, last_color)
-                and abs(font_size - prev_span.size) < 0.01
-                and abs(origin.y - prev_span.origin.y) <= 0.1 * font_size
-                and left - prev_span.right <= font_size
-            ):
-                spans[-1] = prev_span._replace(
-                    text=prev_span.text + char,
-                    left=min(prev_span.left, left),
-                    right=max(prev_span.right, right),
-                )
-            else:
-                spans.append(Span(char, font_name, font_size, origin, left, right))
-                last_color = char_color
-            is_open = True
-        return spans
-    finally:
-        fpdf.FPDFText_ClosePage(text_page)
+        else:
+            spans.append(Span(text, font_name, font_size, baseline, left, right))
+    return spans
 
 
 # ======== 図形の抽出 ========
+
+
+def _rgba(getter: Callable[..., int], path_obj: pdfium.PdfObject) -> tuple[int, ...]:
+    """PDFium の色取得関数 `getter` で `path_obj` の色を読み取り、0〜255 の `(R, G, B, A)` を返す。
+
+    色が取得できない場合は、PDF の既定である不透明な黒を返す。
+    """
+    channels = [ctypes.c_uint() for _ in range(4)]
+    if not getter(path_obj, *map(ctypes.byref, channels)):
+        return (0, 0, 0, 255)
+    return tuple(channel.value for channel in channels)
 
 
 def _path_items(
@@ -314,19 +265,17 @@ def _read_path(
     if not (is_filled or is_stroked.value) or not items:
         return None
 
-    # 塗り色・線色・線幅を読み取る。色が取得できない場合は PDF 既定の黒を用いる。
+    # 塗り色・線色・線幅を読み取る。
     fill_rgb = fill_opacity = stroke_rgb = stroke_width = None
     if is_filled:
-        *rgb, alpha = _rgba(fpdf.FPDFPageObj_GetFillColor, path_obj) or (0, 0, 0, 255)
+        *rgb, alpha = _rgba(fpdf.FPDFPageObj_GetFillColor, path_obj)
         fill_rgb, fill_opacity = tuple(value / 255 for value in rgb), alpha / 255
     if is_stroked.value:
-        *rgb, _ = _rgba(fpdf.FPDFPageObj_GetStrokeColor, path_obj) or (0, 0, 0, 255)
+        *rgb, _ = _rgba(fpdf.FPDFPageObj_GetStrokeColor, path_obj)
         stroke_rgb = tuple(value / 255 for value in rgb)
         raw_width = ctypes.c_float()
         fpdf.FPDFPageObj_GetStrokeWidth(path_obj, ctypes.byref(raw_width))
-        # アフィン変換行列の線形部分の行列式絶対値 |ad - bc| の平方根を長さの拡大率として線幅へ掛ける。
-        a, b, c, d, _, _ = matrix.get()
-        stroke_width = raw_width.value * math.sqrt(abs(a * d - b * c))
+        stroke_width = raw_width.value * _scale(matrix)
 
     # 全頂点・制御点の外接長方形を算出して Drawing として返す。
     kind = ("f" if is_filled else "") + ("s" if is_stroked.value else "")
@@ -346,16 +295,10 @@ def _read_path(
 def read_drawings(page: pdfium.PdfPage) -> list[Drawing]:
     """`page` 上のパスオブジェクトのうち塗りまたは線を持つものを描画順の `Drawing` リストで返す。
 
-    Form XObject の内部に入れ子になったパスも展開し、外側の変換行列を合成してページ座標へ直す。
+    Form XObject の内部に入れ子になったパスも展開する。
     """
     drawings = []
     for path_obj in page.get_objects(filter=[fpdf.FPDF_PAGEOBJ_PATH]):
-        # フォーム内のパス座標をページ座標へ写すため、内側から外側へ変換行列を順に掛け合わせる。
-        matrix = path_obj.get_matrix()
-        parent_form = path_obj.container
-        while parent_form:
-            matrix = matrix.multiply(parent_form.get_matrix())
-            parent_form = parent_form.container
-        if drawing := _read_path(path_obj, matrix, page.get_height()):
+        if drawing := _read_path(path_obj, _page_matrix(path_obj), page.get_height()):
             drawings.append(drawing)
     return drawings

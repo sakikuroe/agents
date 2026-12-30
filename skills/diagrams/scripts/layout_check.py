@@ -52,21 +52,12 @@ MIN_OPACITY = 0.5
 Line = list[Point]
 
 
-class Label(NamedTuple):
-    """ページ上のテキスト文字列とその推定描画範囲。"""
+class NamedArea(NamedTuple):
+    """文字または箱の範囲と、警告文でそれを示すための名前。"""
 
-    # 前後の空白を除いた文字列。
-    text: str
-    # 推定した描画範囲 (左上原点、単位は 1/72 インチ)。
-    area: Rect
-
-
-class Box(NamedTuple):
-    """文字を含み、内部に別の面を含まない末端の箱。"""
-
-    # 警告文で箱を識別するために使用する、箱内の先頭テキスト。
+    # 文字の場合は前後の空白を除いた文字列、箱の場合は箱内の先頭の文字列。
     name: str
-    # 箱の外接長方形。
+    # ページ上の範囲 (左上原点、単位は 1/72 インチ)。文字の場合は推定値である。
     area: Rect
 
 
@@ -83,25 +74,21 @@ class Shapes(NamedTuple):
     bends: list[tuple[Point, Point]]
 
 
-def _read_texts(page: pdfium.PdfPage) -> tuple[list[Label], list[Label]]:
-    """`page` 上の文字を `(通常文字リスト, 数式リスト)` に分類して返す。空白のみの文字は除外する。"""
+def _read_texts(page: pdfium.PdfPage) -> tuple[list[NamedArea], list[NamedArea]]:
+    """`page` 上の文字を `(通常文字リスト, 数式リスト)` に分類して返す。"""
     labels, formulas = [], []
     for span in read_spans(page):
-        text = span.text.strip()
-        if not text:
-            continue
         # フォントメトリクスの行高には上下余白が含まれるため、ベースラインと文字サイズから実寸を推定する。
         # 和文を含む通常文字は数式より上方向の背が高いため 0.8 倍、数式は 0.7 倍、下方向は 0.05 倍とする。
-        baseline_y, font_size = span.origin.y, span.size
         is_formula = "Math" in span.font
         ascent_ratio = 0.7 if is_formula else 0.8
         text_rect = Rect(
             span.left,
-            baseline_y - ascent_ratio * font_size,
+            span.baseline - ascent_ratio * span.size,
             span.right,
-            baseline_y + 0.05 * font_size,
+            span.baseline + 0.05 * span.size,
         )
-        (formulas if is_formula else labels).append(Label(text, text_rect))
+        (formulas if is_formula else labels).append(NamedArea(span.text.strip(), text_rect))
     return labels, formulas
 
 
@@ -205,7 +192,7 @@ def _crosses(line: Line, area: Rect) -> bool:
     return any(area.contains(point) for point in _walk(line))
 
 
-def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> list[str]:
+def _check_texts(labels: list[NamedArea], formulas: list[NamedArea], shapes: Shapes) -> list[str]:
     """文字と線・他文字・箱や領域の縁との重なりおよび近接を検査し、警告文のリストを返す。
 
     数式 (`formulas`) については線との接触のみを検査し、文字どうしの重なりや縁からの余白は調べない。
@@ -220,7 +207,7 @@ def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> 
     # 通常文字どうしの矩形が重なっていないか調べる。
     for first, second in combinations(labels, 2):
         if first.area.intersects(second.area):
-            problems.append(f'the texts "{first.text}" and "{second.text}" overlap')
+            problems.append(f'the texts "{first.name}" and "{second.name}" overlap')
 
     # 通常文字と、文字の直下に見えている各面の縁との最短余白を調べ、縁またぎと余白不足を検出する。
     for text, area in labels:
@@ -242,7 +229,7 @@ def _check_texts(labels: list[Label], formulas: list[Label], shapes: Shapes) -> 
     return problems
 
 
-def _check_boxes(boxes: list[Box], shapes: Shapes) -> list[str]:
+def _check_boxes(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     """箱どうしの重なりと、白地上で輪郭が見えない枠線なしの白い箱を検出し、警告文のリストを返す。"""
     # 辺どうしが接しているだけの箱を誤検出しないよう、一方の箱を四方 1bp 縮小して重なりを判定する。
     problems = []
@@ -278,7 +265,7 @@ def _separates(start: Point, end: Point, first_point: Point, second_point: Point
     return min(signed_distances) < -1 and max(signed_distances) > 1
 
 
-def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
+def _check_lines(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     """箱貫通・短すぎる矢印・矢印どうしの交差・折れ後の短さ・番号丸への近接を検査して警告文を返す。"""
     # `shapes.lines` には矢尻も含まれるため、等長の 2 線分からなる 3 点の「く」の字を矢尻として分離する。
     arrowheads, shafts = [], []
@@ -343,7 +330,7 @@ def _check_lines(boxes: list[Box], shapes: Shapes) -> list[str]:
     return problems
 
 
-def _check_thin_lines(page: pdfium.PdfPage, texts: list[Label]) -> list[str]:
+def _check_thin_lines(page: pdfium.PdfPage, texts: list[NamedArea]) -> list[str]:
     """寸法線や引き出し線などの細い線 (幅 0.5bp 以上 0.9bp 未満) が文字を横切っていないか検査する。
 
     取り消し線のように文字の周辺に収まる短い線と、線より後に描かれた不透明な面で隠れている線は除く。
@@ -376,7 +363,7 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
 
     問題が検出されない場合は空リストを返す。
     """
-    # ページから文字と図形を抽出し、文字を含みかつ他の面を内包しない面を箱として特定する。
+    # ページから文字と図形を抽出し、文字を含み、かつ他の面を内包しない末端の面を箱として特定する。
     labels, formulas = _read_texts(page)
     shapes = _read_shapes(page)
     boxes = []
@@ -386,7 +373,7 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
             other != surface and surface.contains(other) for other in shapes.surfaces
         )
         if contained_texts and not has_nested_surface:
-            boxes.append(Box(contained_texts[0], surface))
+            boxes.append(NamedArea(contained_texts[0], surface))
 
     # テキスト・箱・線・細線の 4 観点で検査し、重複を除いて返す。
     problems = [
