@@ -823,6 +823,7 @@ bar_ax.set(xlim=(0, 100))
 bar_ax.axis("off")
 
 # スモールマルチプル: 5 地域を共有軸で横並び表示し、各パネルで自地域のみを最前面の青で強調する。
+# 結論の主役が 1 つの地域の場合は、その地域のパネルだけを青にし、ほかのパネルの自地域は `gray-600` にする。
 fig.text(MARGIN_LEFT, 300 + 290 * 8, "subplots(sharex=True, sharey=True)", **code_style)
 top_ratio = 1 - (300 + 290 * 8 + 60) / CANVAS_HEIGHT
 bottom_ratio = 1 - (300 + 290 * 8 + 60 + 108) / CANVAS_HEIGHT
