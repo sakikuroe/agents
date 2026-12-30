@@ -1,17 +1,19 @@
 """描画済み matplotlib グラフから文字や要素の配置の乱れを検出するモジュール。
 
-機械的に判定できる次の 6 項目を検査する。結論が読み取れるかといった構成面の判断は目視で行う。
+機械的に判定できる次の 7 項目を検査する。結論が読み取れるかといった構成面の判断は目視で行う。
 
     1. 文字が図の外側へはみ出している。
     2. 文字どうしが重なっている。
     3. 文字にデータの線・点・矢印・図形の輪郭・軸線が接触している、または棒の縁をまたいでいる。
     4. 点に添えた名前が、名前を持つ別の点により近い。
-    5. 点のマーカーがグラフの縁で切れている。
-    6. 左右に並ぶグラフのタイトルの高さがそろっていない。
+    5. 引き出し線の文字側の端が、別の文字により近い。
+    6. 点のマーカーがグラフの縁で切れている。
+    7. 左右に並ぶグラフのタイトルの高さがそろっていない。
 
 文字に関する警告が出た場合は、まず `annotate` でずらす向きや量、対象の点を変更する。それでも収まらなければ、
-図を大きくするか、載せる文字を減らす。点が切れる場合は `clip_on=False` を、タイトルの高さが異なる場合は
-すべてのグラフに同じ `pad` を指定する。
+図を大きくするか、載せる文字を減らす。引き出し線の端が別の文字に近い場合は、`arrowprops` に
+`"patchA": None` を指定する。文字の周りの余白がなくなり、線が `relpos` で指定した位置まで届く。点が切れる場合は
+`clip_on=False` を、タイトルの高さが異なる場合はすべてのグラフに同じ `pad` を指定する。
 """
 
 from itertools import combinations
@@ -290,6 +292,29 @@ def _check_names(rows: list[Row]) -> list[str]:
     return problems
 
 
+def _check_leaders(rows: list[Row]) -> list[str]:
+    """注釈の引き出し線の端が、別の文字により近く誤認を招かないかを検査し、警告文のリストを返す。"""
+    problems = []
+    for text in dict.fromkeys(row.text for row in rows):
+        if not (isinstance(text, Annotation) and text.arrow_patch):
+            continue
+        # 軸の折れ線は文字側から始まるため、その始点から同一軸上の各文字までの最短距離を求める。
+        leader_start = _outline(text.arrow_patch)[0].vertices[0]
+        distances: dict[Text, float] = {}
+        for other_text, row_bbox in rows:
+            if other_text.axes is text.axes:
+                offset = np.maximum(row_bbox.min - leader_start, leader_start - row_bbox.max)
+                distance = np.hypot(*np.maximum(offset, 0))
+                distances[other_text] = min(distance, distances.get(other_text, np.inf))
+        nearest_text = min(distances, key=distances.get)
+        if distances[nearest_text] < distances[text]:
+            problems.append(
+                f'the line from the text "{_name(text)}" ends closer to "{_name(nearest_text)}"'
+                ' (pass "patchA": None in arrowprops)'
+            )
+    return problems
+
+
 def _check_points(figure: Figure) -> list[str]:
     """グラフのクリップ領域の縁で一部だけ切れている点を検出し、警告文のリストを返す。
 
@@ -375,6 +400,7 @@ def find_layout_problems(figure: Figure) -> list[str]:
         *_check_texts(rows, figure),
         *_check_marks(rows, renderer),
         *_check_names(rows),
+        *_check_leaders(rows),
         *_check_points(figure),
         *_check_titles(figure),
     ]
