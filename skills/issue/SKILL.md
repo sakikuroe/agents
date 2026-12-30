@@ -11,7 +11,7 @@ Issue の本文は、まだ解決していない問題を、その問題を知�
 
 ## 手順 1: 起票先と既存の Issue を確認する
 
-次のコマンドを実行し、起票先のリポジトリ、既存の Issue と PR、起票に関する定めを確認してください。`main` は、1 行目の出力に含まれる既定のブランチの名前に置き換えます。作業中のディレクトリとは別のリポジトリに起票する場合は、`gh` のコマンドに `-R {所有者}/{リポジトリ}` を付け、ファイルは `gh api` で確認してください。
+次のコマンドを実行し、起票先のリポジトリ、既存の Issue と PR、脆弱性の報告に関する定めを確認してください。`main` は、1 行目の出力に含まれる既定のブランチの名前に置き換えます。作業中のディレクトリとは別のリポジトリに起票する場合は、`gh` のコマンドに `-R {所有者}/{リポジトリ}` を付け、ファイルは `gh api` で確認してください。
 
 ```bash
 gh repo view --json nameWithOwner,visibility,hasIssuesEnabled,defaultBranchRef
@@ -19,7 +19,7 @@ git fetch origin
 gh issue list --state all --limit 200 --json number,title,state,stateReason
 gh search issues --repo {所有者}/{リポジトリ} --search-type hybrid '{現象や要望を表す短い文}'
 gh pr list --limit 100 --json number,title,url
-git ls-tree -r --name-only origin/main | grep -iE 'contributing|security'
+git ls-tree -r --name-only origin/main | grep -i 'security'
 ```
 
 `--search-type hybrid` を指定するのは、既定の検索では語が一致する Issue しか見つからないためです。同じ問題を扱っている可能性のある Issue は、題名のみで判断せず、`gh issue view {番号} --comments` で本文とコメントを読んでください。確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
@@ -31,9 +31,9 @@ git ls-tree -r --name-only origin/main | grep -iE 'contributing|security'
 | 同じ問題の Issue が、対応しない (`NOT_PLANNED`) としてクローズしている | その理由をユーザーに伝え、当時から変化した事情があるかどうかを確認する |
 | 既定のブランチですでに解決している、または解決する PR がオープンしている | 該当するコミットまたは PR をユーザーに伝え、起票が必要かどうかを確認する |
 | 第三者が悪用できる脆弱性に該当する | 攻撃の方法が公開されることを防ぐため、Issue を作成せず、`SECURITY.md` に定められた窓口や GitHub の非公開の脆弱性報告をユーザーに提案する |
-| Issue の機能が無効になっている | その旨を報告し、`CONTRIBUTING.md` などに記載された別の窓口があれば併せて伝える |
+| Issue の機能が無効になっている | その旨を報告し、起票先が別の窓口を案内していれば併せて伝える |
 
-`CONTRIBUTING.md` が存在する場合は、使用する言語、題名の形式、見出し、必須の項目をその定めに合わせ、AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。
+起票先のリポジトリや、その所有者である組織が投稿に関する定めを公開している場合は、その内容を確認し、題名と本文に関するこのスキルの規則よりも優先して従ってください。AI を使用した投稿に関する定めは、手順 6 でユーザーに伝えてください。
 
 ## 手順 2: 本文の材料を収集する
 
