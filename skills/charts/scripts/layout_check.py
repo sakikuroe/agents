@@ -17,7 +17,6 @@
 """
 
 from itertools import combinations
-from typing import NamedTuple
 
 import numpy as np
 from matplotlib.artist import Artist
@@ -37,15 +36,6 @@ NOT_DRAWN = ("None", "none", "", " ", None)
 # 個別の点ではなく分布の散らばりを見る散布図とみなす点数のしきい値。
 # この件数を超える点群はグラフの縁での切れを警告しない。
 MANY_POINTS = 30
-
-
-class Row(NamedTuple):
-    """文字要素の 1 行分を表す構造体。複数行の文字では同一 `text` の `Row` が行数分生成される。"""
-
-    # 元の matplotlib Text 要素。
-    text: Text
-    # 該当行の描画範囲 (表示座標系、単位は画素)。
-    area: Bbox
 
 
 def _visible_texts(figure: Figure) -> list[Text]:
@@ -96,10 +86,19 @@ def _row_areas(text: Text, renderer: RendererBase) -> list[Bbox]:
     ]
 
 
-def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
+def _distance(row_bboxes: list[Bbox], point: np.ndarray) -> float:
+    """文字の各行の範囲 `row_bboxes` から `point` までの最短距離 (単位は画素) を返す。"""
+    # 各軸方向の矩形外への張り出し量 (矩形内なら 0) から、点と矩形のユークリッド距離を求める。
+    return min(
+        np.hypot(*np.maximum(np.maximum(bbox.min - point, point - bbox.max), 0))
+        for bbox in row_bboxes
+    )
+
+
+def _check_texts(text_rows: dict[Text, list[Bbox]], figure: Figure) -> list[str]:
     """図外へのはみ出しと文字どうしの重なりを検査し、警告文のリストを返す。
 
-    `rows` は検査対象の全文字行、`figure` は図全体の範囲参照に使用する。
+    `text_rows` は検査対象の文字と各行の範囲、`figure` は図全体の範囲参照に使用する。
     """
     # 1/72 インチ (1bp) 以内のはみ出しは許容する。
     px_per_pt = figure.dpi / 72
@@ -108,16 +107,14 @@ def _check_texts(rows: list[Row], figure: Figure) -> list[str]:
     )
     problems = [
         f"the text {text.get_text()!r} sticks out of the figure"
-        for text, row_bbox in rows
-        if not (page_bbox.contains(*row_bbox.min) and page_bbox.contains(*row_bbox.max))
+        for text, row_bboxes in text_rows.items()
+        if not all(
+            page_bbox.contains(*bbox.min) and page_bbox.contains(*bbox.max) for bbox in row_bboxes
+        )
     ]
-
-    # 同一 Text オブジェクトに属する別行どうしは重なり検査の対象外とする。
-    for first, second in combinations(rows, 2):
-        if first.text is not second.text and first.area.overlaps(second.area):
-            problems.append(
-                f"the texts {first.text.get_text()!r} and {second.text.get_text()!r} overlap"
-            )
+    for (first, first_bboxes), (second, second_bboxes) in combinations(text_rows.items(), 2):
+        if any(a.overlaps(b) for a in first_bboxes for b in second_bboxes):
+            problems.append(f"the texts {first.get_text()!r} and {second.get_text()!r} overlap")
     return problems
 
 
@@ -176,14 +173,14 @@ def _touches(mark: Artist, target_bbox: Bbox) -> bool:
     return False
 
 
-def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
+def _check_marks(text_rows: dict[Text, list[Bbox]], renderer: RendererBase) -> list[str]:
     """軸内の文字と線・点・矢印・図形の輪郭・軸線・棒の縁との接触を検査し、警告文のリストを返す。
 
-    `rows` は検査対象の文字行、`renderer` は下地パッチや棒の描画範囲取得に使用する。
+    `text_rows` は検査対象の文字と各行の範囲、`renderer` は下地パッチや棒の描画範囲取得に使用する。
     軸に属さない図全体のタイトルなどは対象外とする。
     """
     problems = []
-    for text, row_bbox in rows:
+    for text, row_bboxes in text_rows.items():
         ax = text.axes
         if ax is None:
             continue
@@ -202,10 +199,12 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
 
         # 下地パッチのある文字は背面の線を隠せるため、文字より手前の要素と、矢印の端や矢尻が
         # 下地で隠れて向きが読めなくなる要素のみを接触対象とする。
+        touch_bboxes = row_bboxes
         bbox_patch = text.get_bbox_patch()
         if bbox_patch:
             artists_by_zorder = sorted(ax.get_children(), key=Artist.get_zorder)
             patch_bbox = bbox_patch.get_window_extent(renderer)
+            touch_bboxes = [patch_bbox]
             candidates, marks = marks, []
             for mark in candidates:
                 arrow_endpoints = []
@@ -222,7 +221,7 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
                 is_in_front = artists_by_zorder.index(drawn_artist) > artists_by_zorder.index(text)
                 if is_in_front or any(patch_bbox.contains(*point) for point in arrow_endpoints):
                     marks.append(mark)
-        if any(_touches(mark, patch_bbox if bbox_patch else row_bbox) for mark in marks):
+        if any(_touches(mark, bbox) for mark in marks for bbox in touch_bboxes):
             problems.append(
                 f"a line, a point, an arrow or the edge of a shape touches the text {text.get_text()!r}"
             )
@@ -230,70 +229,59 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
         # 棒の内側に完全に収まっている文字は判読できるため、縁をまたぐ場合のみを警告する。
         for bar in bars:
             bar_bbox = bar.get_window_extent(renderer)
-            is_inside = bar_bbox.contains(*row_bbox.min) and bar_bbox.contains(*row_bbox.max)
-            if row_bbox.overlaps(bar_bbox) and not is_inside:
+            if any(
+                bbox.overlaps(bar_bbox)
+                and not (bar_bbox.contains(*bbox.min) and bar_bbox.contains(*bbox.max))
+                for bbox in row_bboxes
+            ):
                 problems.append(f"the text {text.get_text()!r} crosses the edge of a bar")
     return problems
 
 
-def _check_names(rows: list[Row]) -> list[str]:
+def _check_names(text_rows: dict[Text, list[Bbox]]) -> list[str]:
     """点に添えた注釈が、別の注釈付きの点により近く誤認を招かないかを検査し、警告文のリストを返す。
 
     データ座標系で配置され、かつ引き出し線を持たない `Annotation` のみを対象とする。
     """
-    # 引き出し線のないデータ座標注釈ごとに、複数行の矩形と対象点の表示座標をまとめる。
-    annotation_areas: dict[Annotation, list[Bbox]] = {}
-    for text, row_bbox in rows:
-        if isinstance(text, Annotation) and text.xycoords == "data" and not text.arrow_patch:
-            annotation_areas.setdefault(text, []).append(row_bbox)
-    # 注釈の位置には日付やカテゴリ名も指定できるため、軸の数値へ直してから座標変換する。
+    # 注釈の位置には日付やカテゴリ名も指定できるため、軸の数値へ直してから表示座標へ変換する。
     point_coords = {
-        annotation: annotation.axes.transData.transform(
-            (
-                annotation.axes.convert_xunits(annotation.xy[0]),
-                annotation.axes.convert_yunits(annotation.xy[1]),
-            )
+        text: text.axes.transData.transform(
+            (text.axes.convert_xunits(text.xy[0]), text.axes.convert_yunits(text.xy[1]))
         )
-        for annotation in annotation_areas
+        for text in text_rows
+        if isinstance(text, Annotation) and text.xycoords == "data" and not text.arrow_patch
     }
 
     # 各注釈から同一軸上のすべての対象点までの最短距離を求め、本来の点より明確に近い別点を警告する。
     problems = []
-    for annotation, row_bboxes in annotation_areas.items():
-        distances = {}
-        for other_annotation, point_xy in point_coords.items():
-            if other_annotation.axes is annotation.axes:
-                # 各軸方向の矩形外への張り出し量 (矩形内なら 0) から点と矩形のユークリッド距離を求める。
-                offsets = [
-                    np.maximum(row_bbox.min - point_xy, point_xy - row_bbox.max)
-                    for row_bbox in row_bboxes
-                ]
-                distances[other_annotation] = min(
-                    np.hypot(*np.maximum(offset, 0)) for offset in offsets
-                )
+    for annotation in point_coords:
+        distances = {
+            other: _distance(text_rows[annotation], point)
+            for other, point in point_coords.items()
+            if other.axes is annotation.axes
+        }
         # 距離差がわずかな配置まで誤検出しないよう、本来の点までの距離の 3/4 未満の別点に限定する。
         problems += [
-            f"the name {annotation.get_text()!r} is closer to the point of {other_annotation.get_text()!r}"
-            for other_annotation, distance in distances.items()
+            f"the name {annotation.get_text()!r} is closer to the point of {other.get_text()!r}"
+            for other, distance in distances.items()
             if distance < 0.75 * distances[annotation]
         ]
     return problems
 
 
-def _check_leaders(rows: list[Row]) -> list[str]:
+def _check_leaders(text_rows: dict[Text, list[Bbox]]) -> list[str]:
     """注釈の引き出し線の端が、別の文字により近く誤認を招かないかを検査し、警告文のリストを返す。"""
     problems = []
-    for text in dict.fromkeys(row.text for row in rows):
+    for text in text_rows:
         if not (isinstance(text, Annotation) and text.arrow_patch):
             continue
         # 軸の折れ線は文字側から始まるため、その始点から同一軸上の各文字までの最短距離を求める。
         leader_start = _outline(text.arrow_patch)[0].vertices[0]
-        distances: dict[Text, float] = {}
-        for other_text, row_bbox in rows:
-            if other_text.axes is text.axes:
-                offset = np.maximum(row_bbox.min - leader_start, leader_start - row_bbox.max)
-                distance = np.hypot(*np.maximum(offset, 0))
-                distances[other_text] = min(distance, distances.get(other_text, np.inf))
+        distances = {
+            other: _distance(row_bboxes, leader_start)
+            for other, row_bboxes in text_rows.items()
+            if other.axes is text.axes
+        }
         nearest_text = min(distances, key=distances.get)
         if distances[nearest_text] < distances[text]:
             problems.append(
@@ -379,16 +367,17 @@ def find_layout_problems(figure: Figure) -> list[str]:
     問題が検出されない場合は空リストを返す。
     """
     renderer = figure.canvas.get_renderer()
-    rows = [
-        Row(text, row_bbox)
+    # 検査対象の文字ごとに、各行の描画範囲をまとめる。描かれる行がない文字は除く。
+    text_rows = {
+        text: row_bboxes
         for text in _visible_texts(figure)
-        for row_bbox in _row_areas(text, renderer)
-    ]
+        if (row_bboxes := _row_areas(text, renderer))
+    }
     problems = [
-        *_check_texts(rows, figure),
-        *_check_marks(rows, renderer),
-        *_check_names(rows),
-        *_check_leaders(rows),
+        *_check_texts(text_rows, figure),
+        *_check_marks(text_rows, renderer),
+        *_check_names(text_rows),
+        *_check_leaders(text_rows),
         *_check_points(figure),
         *_check_titles(figure),
     ]
