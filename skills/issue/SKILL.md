@@ -17,12 +17,12 @@ Issue の本文は、まだ解決していない問題を、その問題を知�
 gh repo view --json nameWithOwner,visibility,hasIssuesEnabled,defaultBranchRef
 git fetch origin
 gh issue list --state all --limit 200 --json number,title,state,stateReason
-gh search issues --repo {所有者}/{リポジトリ} --search-type hybrid '{現象や要望を表す短い文}'
+gh search issues --repo {所有者}/{リポジトリ} --search-type hybrid {現象や要望を表す短い文}
 gh pr list --limit 100 --json number,title,url
 git ls-tree -r --name-only origin/main | grep -i 'security'
 ```
 
-`--search-type hybrid` を指定するのは、既定の検索では語が一致する Issue しか見つからないためです。同じ問題を扱っている可能性のある Issue は、題名のみで判断せず、`gh issue view {番号} --comments` で本文とコメントを読んでください。確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
+`--search-type hybrid` を指定するのは、既定の検索では語が一致する Issue しか見つからないためです。空白を含む文を引用符で囲むと、語句が完全に一致する Issue しか見つからないため、検索する文は記号を除き、囲まずに指定してください。同じ問題を扱っている可能性のある Issue は、題名のみで判断せず、`gh issue view {番号} --comments` で本文とコメントを読んでください。確認した結果が次の表のいずれかの状態に該当する場合は、右の列に従って対応してください。
 
 | 起票先の状態 | 対応 |
 |---|---|
