@@ -6,7 +6,6 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figstyle import arrow, label, plane
 
 # 対象行列を特異値分解し、符号の任意性をなくすため U の対角成分が正となる向きに統一する。
 u_matrix, singular_values, vt_matrix = np.linalg.svd([[1.5, 0.2], [0.9, 1.0]])
@@ -24,17 +23,32 @@ stages = (
     (r"$\bm{\Sigma} \bm{V}^\top \bm{x}$", np.diag(singular_values) @ vt_matrix),
     (r"$\bm{U} \bm{\Sigma} \bm{V}^\top \bm{x}$", u_matrix @ np.diag(singular_values) @ vt_matrix),
 )
+note_style = {"textcoords": "offset points", "fontsize": 11, "va": "bottom"}
+arrow_style = {
+    "arrowstyle": "->,head_length=0.5,head_width=0.5",
+    "mutation_scale": 9,
+    "linewidth": 2,
+    "shrinkA": 0,
+    "shrinkB": 0,
+    "capstyle": "round",
+    "joinstyle": "round",
+}
 for stage_index, (formula, transform) in enumerate(stages):
     fig, ax = plt.subplots(figsize=(3, 3.2))
-    plane(ax, 2.05)
+    ax.set(xlim=(-2.05, 2.05), ylim=(-2.05, 2.05), aspect="equal", xticks=[], yticks=[])
+    ax.spines[:].set_visible(False)
+    ax.axhline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+    ax.axvline(0, color="gray-300", linewidth=0.75, zorder=0.5)
     ax.set_title(formula)
     # 2 段階目以降では変化前後の対比が分かるよう、直前の段階の輪郭を薄い灰色で残す。
     if stage_index:
         ax.plot(*stages[stage_index - 1][1] @ unit_circle, color="gray-300")
     ax.plot(*transform @ unit_circle, color="gray-500")
     for hue, basis_vector in zip(("blue", "red"), vt_matrix):
-        arrow(ax, (0, 0), transform @ basis_vector, hue)
+        ax.annotate("", transform @ basis_vector, (0, 0), arrowprops={"color": hue, **arrow_style})
     # 2 段階目以降は色で両ベクトルを識別できるため、記号ラベルは初期段階のみに添える。
     if not stage_index:
-        label(ax, r"$\bm{v}_1$", vt_matrix[0], "above right", "blue", gap=4)
-        label(ax, r"$\bm{v}_2$", vt_matrix[1], "above left", "red", gap=4)
+        ax.annotate(r"$\bm{v}_1$", vt_matrix[0], (4, 4), color="blue-deep", **note_style)
+        ax.annotate(
+            r"$\bm{v}_2$", vt_matrix[1], (-4, 4), ha="right", color="red-deep", **note_style
+        )

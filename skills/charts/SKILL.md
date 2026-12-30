@@ -21,17 +21,30 @@ description: >-
 ```python
 import matplotlib.pyplot as plt
 import pandas as pd
-from figstyle import name_lines
 
-# 縦軸の名前を、軸の上に横書きで置くための書式。
-name_style = {"xycoords": "axes fraction", "textcoords": "offset points", "fontsize": 11}
+# 点や線に添える文字の書式と、縦軸の名前を軸の上に横書きで置くための書式。
+note_style = {"textcoords": "offset points", "fontsize": 11}
+name_style = {"xycoords": "axes fraction", **note_style}
 
 data = pd.read_csv("latency.csv")
 
 fig, ax = plt.subplots()
-ax.plot(data["users"], data["before"], color="gray-400", label="変更前")
-ax.plot(data["users"], data["after"], color="blue", label="変更後")
-name_lines(ax)
+ax.plot(data["users"], data["before"], color="gray-400")
+ax.plot(data["users"], data["after"], color="blue")
+# 系列の名前は、線の右端から 10bp 離して書く。
+last = data.iloc[-1]
+ax.annotate(
+    "変更前", (last["users"], last["before"]), (10, 0), va="center", color="gray-600", **note_style
+)
+ax.annotate(
+    "変更後",
+    (last["users"], last["after"]),
+    (10, 0),
+    va="center",
+    color="blue-deep",
+    weight="bold",
+    **note_style,
+)
 ax.set(xlabel="同時に使う人数", ylim=(0, 600), yticks=range(0, 601, 200))
 ax.annotate("応答時間 (ミリ秒)", (0, 1), (-35, 14), **name_style)
 ax.spines[["left", "bottom"]].set_position(("outward", 6))
@@ -43,6 +56,7 @@ ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 - プログラムの終了時に残っている図を `build.py` がまとめて書き出すため、`savefig` と `plt.close` は呼び出しません。
 - 読み込めるデータは、プログラムと同じフォルダーか、その中のフォルダーにあるもののみです。
+- 共通のデザインは `build.py` が自動で適用するため、`figstyle` の `import` は不要です。`business` テーマに切り替える場合にだけ `import` します。
 - 主役の系列にだけ色を付け、比較対象は灰色にします。系列の名前は、凡例ではなく線や点のそばに書きます。
 
 ## 保存する場所と、文書への載せ方
@@ -55,8 +69,7 @@ LaTeX の文書には、プログラムと同じ場所に出力される PDF を
 
 | 知りたいこと | 参照先 |
 | :-- | :-- |
-| 色の選び方、グラフの種類ごとの書き方、見せ方の決まり | [standard.py](./catalog/standard.py) のコメント |
-| 名前、矢印、表、ドーナツグラフなどの部品の使い方 | [parts.py](./style/figstyle/parts.py) の各関数の説明 |
+| 色の選び方、グラフの種類ごとの書き方、名前や矢印の添え方、表、見せ方の決まり | [standard.py](./catalog/standard.py) のコメント |
 | 濃紺と灰色のテーマ `business` への切り替えと、適した資料 | [business.py](./catalog/business.py) の冒頭 |
 | 出力されるファイルと、コンテナの準備 | [build.py](./scripts/build.py) の冒頭 |
 | Python のライブラリーの追加方法 | [Containerfile](./container/Containerfile) の `pip install` の上 |

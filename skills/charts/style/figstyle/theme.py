@@ -5,20 +5,18 @@ figstyle 共通の組版・配色設定が有効になる。
 """
 
 from collections.abc import Iterable
-from typing import Any
 
 import matplotlib
 import numpy as np
 from matplotlib import colors, cycler
 
 # ======== 色とテーマの定義 ========
-# テーマごとの配色および矢尻形状の定義。
+# テーマごとの配色の定義。
 # 各キーの意味は次のとおりである。
 #   grays     gray-50 から gray-900 までの 10 段階の 16 進色コード
 #   hues      各色相の 4 段階 (light・mid・main・deep) の 16 進色コード
 #   cycle     色指定を省略した複数系列に順番に割り当てる色名
 #   sequence  カラーマップ `sequential` が等間隔に通過する 11 色の 16 進色コード
-#   head      `parts.arrow` が使用する matplotlib の arrowstyle 文字列
 THEMES = {
     "standard": {
         "grays": "F6F7F9 EAEEF2 D5DCE4 C3CCD6 858E9A 676A70 4F5257 373B42 2A2B2E 1C1B19",
@@ -34,7 +32,6 @@ THEMES = {
         "cycle": ("blue", "red", "amber", "green", "purple"),
         # `blue-deep` から `green-mid` を経て `yellow` へ、中間で色が濁らないよう調整した 11 色。
         "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
-        "head": "->,head_length=0.5,head_width=0.5",
     },
     "business": {
         "grays": "F7F7F7 EDEEEF DADBDD C9CBCD 8B8D90 696A6B 515253 3A3B3C 2A2B2C 1B1B1B",
@@ -50,7 +47,6 @@ THEMES = {
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "blue-mid", "amber", "green", "gray-300"),
         "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
-        "head": "-|>,head_length=0.8,head_width=0.33",
     },
 }
 
@@ -59,9 +55,6 @@ THEMES = {
 # `use` は辞書オブジェクト自体を差し替えず中身のみを更新する。
 GRAYS: dict[int, str] = {}
 HUES: dict[str, tuple[str, ...]] = {}
-
-# 現在有効なテーマの設定辞書 (`THEMES` の値のコピー)。`parts.arrow` などが参照する。
-current: dict[str, Any] = {}
 
 
 def _codes(hex_list: str) -> tuple[str, ...]:
@@ -91,12 +84,7 @@ def _color_names() -> dict[str, str]:
     }
 
 
-def _to_linear(rgb: np.ndarray) -> np.ndarray:
-    """0〜1 の sRGB 配列 `rgb` を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ変換して返す。"""
-    return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
-
-
-def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
+def _blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
     """色列 `steps` の間を、知覚的な変化が均一な OKLab 色空間で 256 段階に補間して返す。
 
     `at` は `steps` の各色を配置する位置 (0〜1 の昇順) で、`steps` と同じ長さを持つ必要がある。
@@ -118,8 +106,10 @@ def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
         ]
     )
 
-    # 入力色を線形 RGB → LMS → OKLab へ変換し、L・a・b の 3 成分をそれぞれ線形補間する。
-    linear_rgb = _to_linear(np.array([colors.to_rgb(step) for step in steps]))
+    # 入力色を、IEC 61966-2-1 規格に従って光の強度に比例する線形 RGB へ直す。続けて LMS、OKLab の順に
+    # 変換し、L・a・b の 3 成分をそれぞれ線形補間する。
+    rgb = np.array([colors.to_rgb(step) for step in steps])
+    linear_rgb = np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
     oklab = np.cbrt(linear_rgb @ to_lms.T) @ to_oklab.T
     interpolated_oklab = np.transpose(
         [np.interp(np.linspace(0, 1, 256), at, channel) for channel in oklab.T]
@@ -139,8 +129,11 @@ def blend(steps: Iterable[str], at: Iterable[float]) -> list[np.ndarray]:
     )
 
 
-def _register_colormaps() -> None:
-    """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。"""
+def _register_colormaps(sequence: str) -> None:
+    """現在のテーマ色から `sequential`・`alert`・`diverging` とその反転版を生成し、matplotlib へ登録する。
+
+    `sequence` は、`sequential` が等間隔に通過する 11 色の 16 進色コードを空白で区切った文字列である。
+    """
     light, mid, main, deep = range(4)
     alert_colors = (
         HUES["yellow"][light],
@@ -150,8 +143,8 @@ def _register_colormaps() -> None:
         HUES["red"][deep],
     )
     colormaps = {
-        "sequential": blend(_codes(current["sequence"]), np.linspace(0, 1, 11)),
-        "alert": blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
+        "sequential": _blend(_codes(sequence), np.linspace(0, 1, 11)),
+        "alert": _blend(alert_colors, (0, 0.2, 0.45, 0.8, 1)),
         # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
         "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
     }
@@ -167,16 +160,16 @@ def use(theme: str = "standard") -> None:
     """配色テーマを `theme` へ切り替える。
 
     色は描画時に解決されるため、プログラム冒頭で 1 回呼び出せば以降のすべての図へ反映される。
-    副作用として `GRAYS`・`HUES`・`current`、matplotlib の名前付き色マップ、カラーマップ、
+    副作用として `GRAYS`・`HUES`、matplotlib の名前付き色マップ、カラーマップ、
     および `rcParams` の配色設定を更新する。`THEMES` に存在しない名前を渡した場合は `ValueError` を送出する。
     """
     # テーマ名の妥当性を確認し、モジュール内の共有辞書をインプレースで更新する。
     if theme not in THEMES:
         raise ValueError(f"unknown theme {theme!r} (choose from {', '.join(THEMES)})")
-    current.update(THEMES[theme])
+    settings = THEMES[theme]
     gray_steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
-    GRAYS.update(zip(gray_steps, _codes(current["grays"])))
-    HUES.update({hue: _codes(codes) for hue, codes in current["hues"].items()})
+    GRAYS.update(zip(gray_steps, _codes(settings["grays"])))
+    HUES.update({hue: _codes(codes) for hue, codes in settings["hues"].items()})
 
     # matplotlib 側の内部キャッシュを確実に無効化するため、update ではなく 1 件ずつ代入する。
     named_colors = _color_names()
@@ -184,19 +177,12 @@ def use(theme: str = "standard") -> None:
         colors.get_named_colors_mapping()[name] = value
 
     # カラーマップと rcParams のテーマ依存項目を更新する。
-    _register_colormaps()
+    _register_colormaps(settings["sequence"])
     # `legend.labelcolor` はカスタム色名を受け付けないため、16 進色コードを直接設定する。
     matplotlib.rcParams["legend.labelcolor"] = GRAYS[700]
     matplotlib.rcParams["axes.prop_cycle"] = cycler(
-        color=[named_colors[name] for name in current["cycle"]]
+        color=[named_colors[name] for name in settings["cycle"]]
     )
-
-
-def text_on_fill(color: Any) -> str:
-    """塗り色 `color` の上で十分なコントラストが得られる文字色 (`gray-900` または `"white"`) を返す。"""
-    # 線形 RGB へ ITU-R BT.709 (sRGB) の相対輝度係数を掛けて面の明るさ (0〜1) を算出し、0.25 を境に選ぶ。
-    luminance = _to_linear(np.array(colors.to_rgb(color))) @ (0.2126, 0.7152, 0.0722)
-    return GRAYS[900] if luminance > 0.25 else "white"
 
 
 # 読み込み時の初期テーマとして `standard` を適用する。

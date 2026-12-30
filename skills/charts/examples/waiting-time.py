@@ -2,7 +2,6 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figstyle import label, name_lines
 from matplotlib.ticker import MultipleLocator
 
 
@@ -25,16 +24,37 @@ def single(utilization: np.ndarray | float) -> np.ndarray | float:
 # 稼働率 0〜90% の範囲で両方式の理論曲線を描き、代表点 (稼働率 80%) の値を強調表示する。
 fig, ax = plt.subplots()
 utilization = np.linspace(0, 0.9, 200)
+note_style = {"textcoords": "offset points", "fontsize": 11}
 
-ax.plot(utilization, separate(utilization), color="gray-400", label="窓口ごとに並ぶ")
+ax.plot(utilization, separate(utilization), color="gray-400")
 ax.plot(0.8, separate(0.8), "o", color="gray-400", markeredgecolor="white", markeredgewidth=0.75)
-label(ax, f"{separate(0.8):.1f}", (0.8, separate(0.8)), "above left", "gray-600")
+ax.annotate(
+    f"{separate(0.8):.1f}",
+    (0.8, separate(0.8)),
+    (-6, 6),
+    ha="right",
+    va="bottom",
+    color="gray-600",
+    **note_style,
+)
+ax.annotate(
+    "窓口ごとに並ぶ", (0.9, separate(0.9)), (10, 0), va="center", color="gray-600", **note_style
+)
 
-ax.plot(utilization, single(utilization), color="blue", label="1 列に並ぶ")
+ax.plot(utilization, single(utilization), color="blue")
 ax.plot(0.8, single(0.8), "o", color="blue", markeredgecolor="white", markeredgewidth=0.75)
-label(ax, f"{single(0.8):.1f}", (0.8, single(0.8)), "below right", "blue")
-
-name_lines(ax)
+ax.annotate(
+    f"{single(0.8):.1f}", (0.8, single(0.8)), (6, -6), va="top", color="blue-deep", **note_style
+)
+ax.annotate(
+    "1 列に並ぶ",
+    (0.9, single(0.9)),
+    (10, 0),
+    va="center",
+    color="blue-deep",
+    weight="bold",
+    **note_style,
+)
 
 ax.set(
     xlim=(0, 0.9),
@@ -46,8 +66,7 @@ ax.annotate(
     (0, 1),
     (-28, 14),
     xycoords="axes fraction",
-    textcoords="offset points",
-    fontsize=11,
+    **note_style,
 )
 ax.spines[["left", "bottom"]].set_position(("outward", 6))
 ax.yaxis.set_major_locator(MultipleLocator(2))

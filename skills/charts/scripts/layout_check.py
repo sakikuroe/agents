@@ -9,12 +9,11 @@
     5. 点のマーカーがグラフの縁で切れている。
     6. 左右に並ぶグラフのタイトルの高さがそろっていない。
 
-文字に関する警告が出た場合は、まず `label` で名前を置く側や対象の点を変更する。それでも収まらなければ、
+文字に関する警告が出た場合は、まず `annotate` でずらす向きや量、対象の点を変更する。それでも収まらなければ、
 図を大きくするか、載せる文字を減らす。点が切れる場合は `clip_on=False` を、タイトルの高さが異なる場合は
 すべてのグラフに同じ `pad` を指定する。
 """
 
-import re
 from itertools import combinations
 from typing import NamedTuple
 
@@ -96,9 +95,8 @@ def _row_areas(text: Text, renderer: RendererBase) -> list[Bbox]:
 
 
 def _name(text: Text) -> str:
-    """警告文へ埋め込むため、`text` の内容を字間指定命令を除いた 1 行の文字列へ整形して返す。"""
-    # 表見出しなどに挿入される LuaLaTeX の `\addfontfeatures{...}` 命令を除去してから空白を正規化する。
-    return " ".join(re.sub(r"\\addfontfeatures\{.*?\}", "", text.get_text()).split())
+    """警告文へ埋め込むため、`text` の内容を 1 行の文字列へ整形して返す。"""
+    return " ".join(text.get_text().split())
 
 
 def _contains(outer: Bbox, inner: Bbox) -> bool:
@@ -158,8 +156,8 @@ def _touches(mark: Artist, target_bbox: Bbox) -> bool:
     is_dark = opacity * (1 - np.dot(rgb, (0.21, 0.72, 0.07))) > 0.2
     if mark.get_zorder() < 1 and not (is_dark or isinstance(mark, Line2D)):
         return False
-    # 軸線 (Spine) はグラフ枠の外側へ離して描くため、軸範囲による切り取りを行わない。
-    if mark.get_clip_on() and not isinstance(mark, Spine):
+    # 軸線 (Spine) と注釈の矢印 (`axes` が None) は軸の外側にも描かれるため、軸範囲による切り取りを行わない。
+    if mark.get_clip_on() and mark.axes and not isinstance(mark, Spine):
         target_bbox = Bbox.intersection(target_bbox, mark.axes.bbox)
         if target_bbox is None:
             return False
@@ -205,7 +203,13 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
         bars = [bar for group in ax.containers if isinstance(group, BarContainer) for bar in group]
         other_patches = [patch for patch in ax.patches if patch not in bars]
         spines = [*ax.spines.values()] if ax.axison else []
-        marks = [*ax.lines, *ax.collections, *other_patches, *spines]
+        # `annotate` の矢印は `ax.patches` に含まれないため、注釈から取り出す。文字自身の引き出し線は除く。
+        arrow_owners = {
+            other.arrow_patch: other
+            for other in ax.texts
+            if isinstance(other, Annotation) and other.arrow_patch and other is not text
+        }
+        marks = [*ax.lines, *ax.collections, *other_patches, *spines, *arrow_owners]
 
         # 下地パッチのある文字は背面の線を隠せるため、文字より手前の要素と、矢印の端や矢尻が
         # 下地で隠れて向きが読めなくなる要素のみを接触対象とする。
@@ -224,7 +228,9 @@ def _check_marks(rows: list[Row], renderer: RendererBase) -> list[str]:
                         shaft.vertices[-1],
                         *(vertex for segment in head_segments for vertex in segment.vertices),
                     ]
-                is_in_front = artists_by_zorder.index(mark) > artists_by_zorder.index(text)
+                # 注釈の矢印は、その注釈と同じ順番で描かれる。
+                drawn_artist = arrow_owners.get(mark, mark)
+                is_in_front = artists_by_zorder.index(drawn_artist) > artists_by_zorder.index(text)
                 if is_in_front or any(patch_bbox.contains(*point) for point in arrow_endpoints):
                     marks.append(mark)
         if any(_touches(mark, patch_bbox if bbox_patch else row_bbox) for mark in marks):

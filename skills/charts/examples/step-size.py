@@ -2,7 +2,6 @@
 
 import matplotlib.pyplot as plt
 import numpy as np
-from figstyle import label
 
 # 二次関数 `(w_1^2 + 10 w_2^2) / 2` の各軸方向の曲率。
 # 縦方向を横方向の 10 倍急にすることで、歩幅 0.02・0.15・0.21 に対する縦方向の更新係数
@@ -50,4 +49,6 @@ axes[0].annotate(
     textcoords="offset points",
     fontsize=11,
 )
-label(axes[0], "始点", start_point, "above", "gray-900")
+axes[0].annotate(
+    "始点", start_point, (0, 6), textcoords="offset points", ha="center", va="bottom", fontsize=11
+)

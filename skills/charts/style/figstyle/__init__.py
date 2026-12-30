@@ -1,4 +1,4 @@
-"""figstyle: 共通のデザインでグラフを描画するための matplotlib 設定および補助部品パッケージ。
+"""figstyle: 共通のデザインでグラフを描画するための matplotlib 設定パッケージ。
 
 このパッケージを読み込むだけで、以降の matplotlib の既定デザインが切り替わる。色はすべての
 描画命令で名前により指定できる。
@@ -13,16 +13,10 @@
     alert         淡い黄から濃い赤へ、警戒すべき値ほど濃くなる配色
     diverging     0 を境に青と赤へ分かれる発散配色
 
-`use("business")` を呼び出すと、以降の配色が business テーマへ切り替わる。色の名前と
-関数の使い方は standard テーマと共通である。
-
-パッケージは次のモジュールで構成する。
-
-    theme     色・テーマ定義と rcParams による既定の見た目
-    parts     利用者が直接呼び出す補助部品
+`use("business")` を呼び出すと、以降の配色が business テーマへ切り替わる。色の名前は
+standard テーマと共通である。色と既定の見た目の定義は `theme` モジュールにある。
 """
 
-from .parts import arrow, cell_label, donut, label, name_lines, plane, table
 from .theme import GRAYS, HUES, THEMES, use
 
 # パッケージ利用者に公開する定数および関数の一覧。
@@ -30,12 +24,5 @@ __all__ = [
     "GRAYS",
     "HUES",
     "THEMES",
-    "arrow",
-    "cell_label",
-    "donut",
-    "label",
-    "name_lines",
-    "plane",
-    "table",
     "use",
 ]
