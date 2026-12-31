@@ -10,6 +10,7 @@ build.py からコンテナ内で呼び出される。標準出力には、グ�
 
 import argparse
 import contextlib
+import io
 import os
 import re
 import runpy
@@ -20,7 +21,9 @@ from pathlib import Path
 
 import figstyle  # noqa: F401  # 読み込むだけで matplotlib の既定デザインを適用する
 import matplotlib.pyplot as plt
+import pikepdf
 import pypdfium2 as pdfium
+from fontTools.ttLib import TTFont
 from layout_check import find_layout_problems
 from matplotlib.backends.backend_pgf import _get_preamble
 from matplotlib.figure import Figure
@@ -109,14 +112,40 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     return tex_path.with_suffix(".pdf")
 
 
-def write_pdfs(document: pdfium.PdfDocument, names: list[str], output_dir: Path) -> list[Path]:
-    """`document` の各ページを 1 ページの `<名前>.pdf` として `output_dir` へ書き出し、パスのリストを返す。"""
-    pdf_paths = [output_dir / f"{name}.pdf" for name in names]
-    for page_index, pdf_path in enumerate(pdf_paths):
-        with pdfium.PdfDocument.new() as single_pdf:
-            single_pdf.import_pages(document, [page_index])
-            single_pdf.save(pdf_path)
-    return pdf_paths
+def write_pdfs(combined_pdf: Path, names: list[str], output_dir: Path) -> list[Path]:
+    """`combined_pdf` の各ページを 1 ページの `<名前>.pdf` として `output_dir` へ書き出し、パスのリストを返す。
+
+    ファイルを小さくするため、表示にも文字の検索にも使われないデータを取り除く。
+    """
+    figure_paths = [output_dir / f"{name}.pdf" for name in names]
+    with pikepdf.open(combined_pdf) as document:
+        # LuaLaTeX は、1 書体あたり数十 KB の文字コード対応表 (cmap) もフォントとともに PDF へ埋め込む。
+        # CID フォントの表示や検索には使われない表であるため、フォント名の表 (name) とともに取り除く。
+        # 貼り込んだ PDF に含まれうる CID 以外のフォントは、表示に cmap を必要とするため変更しない。
+        cid_fonts = [
+            item
+            for item in document.objects
+            if isinstance(item, pikepdf.Dictionary) and item.get("/Subtype") == "/CIDFontType2"
+        ]
+        for cid_font in cid_fonts:
+            # 貼り込んだ PDF では、フォントが埋め込まれていない場合がある。
+            font_file = cid_font.FontDescriptor.get("/FontFile2")
+            if font_file is None:
+                continue
+            font = TTFont(io.BytesIO(font_file.read_bytes()), recalcBBoxes=False)
+            for tag in ("cmap", "name"):
+                if tag in font:
+                    del font[tag]
+            font_data = io.BytesIO()
+            font.save(font_data)
+            font_file.write(font_data.getvalue())
+            font_file.Length1 = len(font_data.getvalue())
+
+        for page, figure_path in zip(document.pages, figure_paths, strict=True):
+            with pikepdf.new() as single_pdf:
+                single_pdf.pages.append(page)
+                single_pdf.save(figure_path)
+    return figure_paths
 
 
 def write_svgs(pdf_path: Path, names: list[str], output_dir: Path) -> list[Path]:
@@ -195,7 +224,7 @@ def main() -> None:
         # 選ばれた形式のグラフをプログラムと同じディレクトリーへ書き出し、その場所を表示する。
         figure_paths: list[Path] = []
         if "pdf" in args.formats:
-            figure_paths += write_pdfs(document, names, args.source.parent)
+            figure_paths += write_pdfs(combined_pdf, names, args.source.parent)
         if "svg" in args.formats:
             figure_paths += write_svgs(combined_pdf, names, args.source.parent)
         if "png" in args.formats:
