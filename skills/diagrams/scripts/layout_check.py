@@ -1,7 +1,7 @@
 """組版済みの PDF ページから、図の配置の乱れを幾何学的に検出するモジュール。
 
 元の .tex ソースではなく PDF に実際に描画された線・塗り・文字の位置を解析するため、図の記述方法に
-依存せず検査できる。機械的に判定可能な次の 11 項目を対象とし、主役の目立ち方や流れの分かりやすさ
+依存せず検査できる。機械的に判定可能な次の 13 項目を対象とし、主役の目立ち方や流れの分かりやすさ
 といった構成面の判断は目視で行う。
 
     1. 文字に線が接触している。
@@ -15,11 +15,14 @@
     9. 番号の丸が他の矢印に近接している。
     10. 折れた矢印で、最後の角から矢尻の根元までが短すぎる。
     11. 細い線が文字を横切っている。
+    12. 同じ列に並ぶ同じ形の箱の幅が異なる。
+    13. 1 点から枝分かれする線、または 1 点へ合流する線の曲がる位置が、わずかにずれている。
 
 数式は 1 つの式内で文字や記号の近接・重なりが生じるのが自然なため、項目 2〜4 の対象外とする。
 
 警告が出た場合は、まず 1 マスの大きさか要素の配置を見直す。ただし、配置には意味があるため、警告を消す
-目的で順番や並びを崩さない。意図した重なりであることを確認できた場合は、警告が残っていてもよい。
+目的で順番や並びを崩さない。意図した重なりや、幅で量を表す帯であることを確認できた場合は、警告が残って
+いてもよい。
 """
 
 import math
@@ -47,6 +50,15 @@ MAX_MARK = 24
 # 箱や領域の面として認識する塗りの不透明度の下限 (0〜1)。
 # figstyle.sty の影 (opacity=0.1) や veil (opacity=0.18) のような薄い面を除外する。
 MIN_OPACITY = 0.5
+# そろっているとみなすずれの上限 (bp)。figstyle.sty の `flow` の線の太さと同じで、線がずれても重なって見える。
+ALIGN_TOLERANCE = 1.25
+# 同じ列で続いているとみなす箱どうしの上下の間隔の上限 (bp)。figstyle.sty の縦 1 マスと同じ長さとする。
+MAX_COLUMN_GAP = 92
+# 意図せず生じたとみなす幅の差の上限 (広いほうの幅に対する比)。半分に満たない幅は、意図して狭くしたとみなす。
+MAX_WIDTH_DIFFERENCE = 0.5
+# 意図せず生じたとみなす曲がる位置のずれの上限 (bp)。`to[elbow]` は両端の箱の中間で曲がるため、箱の幅の差の
+# 4 分の 1 だけずれる。15bp は幅の差 60bp に当たり、半マス (84bp) 離れた列への枝分かれで生じる 42bp より小さい。
+MAX_BEND_SHIFT = 15
 
 # 連続する頂点列で表した折れ線の型エイリアス。
 Line = list[Point]
@@ -70,8 +82,10 @@ class Shapes(NamedTuple):
     white: list[Rect]
     # 検査対象となる線幅 (0.9〜3bp) の線および矢尻の折れ線一覧。
     lines: list[Line]
-    # 折れた線の最後の角と終点の組 `(角の座標, 終点の座標)` の一覧。
-    bends: list[tuple[Point, Point]]
+    # `surfaces` の各面の輪郭をなす線分 (l) と曲線 (c) の並び。箱の形が同じかどうかの比較に使う。
+    outlines: dict[Rect, str]
+    # 折れた線の始点・最後の角・終点の組の一覧。
+    bends: list[tuple[Point, Point, Point]]
 
 
 def _read_texts(page: pdfium.PdfPage) -> tuple[list[NamedArea], list[NamedArea]]:
@@ -126,7 +140,7 @@ def _classify_shapes(drawings: list[Drawing]) -> Shapes:
     線のみの矢尻と同じ「く」の字の 3 点折れ線へ正規化し、先端のとがった帯 (`chevron`) は
     とがらせる前の長方形範囲へ戻す。
     """
-    shapes = Shapes([], [], [], [])
+    shapes = Shapes([], [], [], {}, [])
     for drawing in drawings:
         bounding_rect, first_outline = drawing.rect, _polylines(drawing.items)[0]
         is_filled = drawing.fill is not None
@@ -161,10 +175,12 @@ def _classify_shapes(drawings: list[Drawing]) -> Shapes:
         is_opaque = is_filled and drawing.fill_opacity >= MIN_OPACITY
         if is_opaque and min(bounding_rect.width, bounding_rect.height) > 3:
             shapes.surfaces.append(bounding_rect)
+            shapes.outlines[bounding_rect] = "".join(kind for kind, *_ in drawing.items)
             if min(drawing.fill) > 0.99 and drawing.color is None:
                 shapes.white.append(bounding_rect)
         elif not is_filled and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
-            shapes.lines.extend(_polylines(drawing.items))
+            polylines = _polylines(drawing.items)
+            shapes.lines.extend(polylines)
             # 末尾が線分である複数要素パスについて、直前要素が曲線 (丸め角) か 30 度超の屈曲
             # (cos 30° ≒ 0.866 に基づく内積判定 < 0.87) であれば折れ角として記録する。
             if len(drawing.items) >= 2 and drawing.items[-1][0] == "l":
@@ -175,7 +191,7 @@ def _classify_shapes(drawings: list[Drawing]) -> Shapes:
                     < 0.87 * abs(prev_vec) * abs(last_vec)
                 )
                 if abs(corner - seg_start) <= 0.01 and is_corner:
-                    shapes.bends.append((corner, seg_end))
+                    shapes.bends.append((polylines[-1][0], corner, seg_end))
     return shapes
 
 
@@ -274,6 +290,12 @@ def _separates(start: Point, end: Point, first_point: Point, second_point: Point
     return min(signed_distances) < -1 and max(signed_distances) > 1
 
 
+def _near(point: Point, boxes: list[NamedArea]) -> str:
+    """警告文で場所を示すため、`point` に最も近い箱の名前を添える語句を返す。箱がなければ空文字列を返す。"""
+    nearest_box = min(boxes, key=lambda box: abs(box.area.center - point), default=None)
+    return f' near the box "{nearest_box.name}"' if nearest_box else ""
+
+
 def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     """矢印の短さ・矢印どうしの交差・最後の角から矢尻までの短さ・番号の丸への近接を検査して警告文を返す。"""
     # `shapes.lines` には矢尻も含まれるため、等長の 2 線分からなる 3 点の「く」の字を矢尻として分離する。
@@ -288,9 +310,7 @@ def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     problems = []
     for arrow in arrows:
         if sum(abs(p2 - p1) for p1, p2 in pairwise(arrow)) < MIN_ARROW:
-            nearest_box = min(boxes, key=lambda box: abs(box.area.center - arrow[0]), default=None)
-            place_suffix = f' near the box "{nearest_box.name}"' if nearest_box else ""
-            problems.append(f"an arrow is too short{place_suffix}")
+            problems.append(f"an arrow is too short{_near(arrow[0], boxes)}")
 
     # 矢印の線分ペアどうしが互いに相手の両側へ分かれる場合を交差として検出する (分岐・合流は除外)。
     for first_arrow, second_arrow in combinations(arrows, 2):
@@ -305,7 +325,7 @@ def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     # 折れた矢印では、最後の角から矢尻の根元までの直線長が `MIN_ARROW_END` 以上あるか調べる。
     for left_wing, tip, right_wing in arrowheads:
         head_base = (left_wing + right_wing) / 2
-        for corner, segment_end in shapes.bends:
+        for _, corner, segment_end in shapes.bends:
             # 線の終点が矢尻の先端または根元から 3bp 以内なら、その折れ線に属する矢尻とみなす。
             is_matching_head = min(abs(segment_end - tip), abs(segment_end - head_base)) < 3
             if is_matching_head and abs(corner - tip) - abs(head_base - tip) < MIN_ARROW_END:
@@ -323,6 +343,48 @@ def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
                     and abs(line[0] - area.center) > radius + MIN_MARK_GAP
                 ):
                     problems.append(f'an arrow is too close to the number mark "{name}"')
+    return problems
+
+
+def _check_alignment(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
+    """同じ列の箱の幅と、枝分かれ・合流する線の曲がる位置の不ぞろいを検査して警告文を返す。"""
+    # 中心をそろえて上下に続く同じ形の箱の幅を比べる。形が違う箱は役割も違うため、比べない。
+    problems = []
+    for first, second in combinations(boxes, 2):
+        upper, lower = sorted((first.area, second.area), key=lambda area: area.y0)
+        narrow, wide = sorted((upper.width, lower.width))
+        if (
+            abs(upper.center.x - lower.center.x) <= ALIGN_TOLERANCE
+            and 0 <= lower.y0 - upper.y1 <= MAX_COLUMN_GAP
+            and shapes.outlines[upper] == shapes.outlines[lower]
+            and ALIGN_TOLERANCE < wide - narrow <= MAX_WIDTH_DIFFERENCE * wide
+        ):
+            problems.append(
+                f'the boxes "{first.name}" and "{second.name}" in one column have '
+                f"different widths ({first.area.width:.0f}bp and {second.area.width:.0f}bp; "
+                "set the widest one as the minimum width of the whole column)"
+            )
+
+    # 同じ点から枝分かれする線と、同じ点へ合流する線について、曲がる位置がわずかにずれていないか調べる。
+    for (start_a, corner_a, end_a), (start_b, corner_b, end_b) in combinations(shapes.bends, 2):
+        is_branch = abs(start_a - start_b) <= ALIGN_TOLERANCE
+        is_join = abs(end_a - end_b) <= ALIGN_TOLERANCE
+        # 最後の角から同じ向きに進む線どうしに限り、その向きに沿った角のずれを内積で求める。
+        direction_a, direction_b = (
+            (end - corner) / (abs(end - corner) or 1)
+            for corner, end in ((corner_a, end_a), (corner_b, end_b))
+        )
+        offset = corner_b - corner_a
+        shift = abs(offset.x * direction_a.x + offset.y * direction_a.y)
+        if (
+            (is_branch or is_join)
+            and abs(direction_a - direction_b) < 0.01
+            and ALIGN_TOLERANCE < shift <= MAX_BEND_SHIFT
+        ):
+            problems.append(
+                f"two lines{_near(start_a if is_branch else end_a, boxes)} bend at slightly "
+                "different positions (give the boxes at their other ends the same size)"
+            )
     return problems
 
 
@@ -371,11 +433,14 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
         if contained_texts and not has_nested_surface:
             boxes.append(NamedArea(contained_texts[0], surface))
 
-    # 文字・箱・矢印・細い線の 4 観点で検査し、重複を除いて返す。
+    # 文字・箱・矢印・不ぞろい・細い線の 5 観点で検査し、重複を除いて返す。数式だけを囲む面は、式の一部を
+    # 強調する塗りであることが多く、幅が式の長さで決まるため、不ぞろいの対象から除く。
+    label_boxes = [box for box in boxes if any(box.area.contains(area) for _, area in labels)]
     problems = [
         *_check_texts(labels, formulas, shapes),
         *_check_boxes(boxes, shapes),
         *_check_arrows(boxes, shapes),
+        *_check_alignment(label_boxes, shapes),
         *_check_thin_lines(drawings, labels + formulas),
     ]
     return list(dict.fromkeys(problems))
