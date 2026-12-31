@@ -5,7 +5,7 @@
 
     blue, red, amber, yellow, green, purple, rose    強調や系列に用いる基本色
     blue-light, blue-mid, blue-main, blue-deep       同一色の 4 段階 (淡い順)。blue は blue-main と同義
-    gray-50 から gray-900                            土台となる 10 段階の灰色
+    gray-100 から gray-900                           土台となる 9 段階の灰色
 
 面の色で数値を表すカラーマップは 3 種類を提供する。
 
