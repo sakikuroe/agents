@@ -15,7 +15,7 @@
     9. 番号の丸が他の矢印に近接している。
     10. 折れた矢印で、最後の角から矢尻の根元までが短すぎる。
     11. 細い線が文字を横切っている。
-    12. 同じ列に並ぶ同じ形の箱の幅が、わずかに異なる。
+    12. 同じ列に並ぶ同じ形の箱の幅が異なる。
     13. 1 点から枝分かれする線、または 1 点へ合流する線の曲がる位置が、わずかにずれている。
 
 数式は 1 つの式内で文字や記号の近接・重なりが生じるのが自然なため、項目 2〜4 の対象外とする。
@@ -54,8 +54,8 @@ MIN_OPACITY = 0.5
 ALIGN_TOLERANCE = 1.25
 # 同じ列で続いているとみなす箱どうしの上下の間隔の上限 (bp)。figstyle.sty の縦 1 マスと同じ長さとする。
 MAX_COLUMN_GAP = 92
-# 意図せず生じたとみなす幅の差の上限 (広いほうの幅に対する比)。これを超える差は、意図して変えた幅とみなす。
-MAX_WIDTH_DIFFERENCE = 0.25
+# 意図せず生じたとみなす幅の差の上限 (広いほうの幅に対する比)。半分に満たない幅は、意図して狭くしたとみなす。
+MAX_WIDTH_DIFFERENCE = 0.5
 # 意図せず生じたとみなす曲がる位置のずれの上限 (bp)。`to[elbow]` は両端の箱の中間で曲がるため、箱の幅の差の
 # 4 分の 1 だけずれる。15bp は幅の差 60bp に当たり、半マス (84bp) 離れた列への枝分かれで生じる 42bp より小さい。
 MAX_BEND_SHIFT = 15
@@ -347,7 +347,7 @@ def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
 
 
 def _check_alignment(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
-    """同じ列の箱の幅と、枝分かれ・合流する線の曲がる位置について、わずかな不ぞろいを検査して警告文を返す。"""
+    """同じ列の箱の幅と、枝分かれ・合流する線の曲がる位置の不ぞろいを検査して警告文を返す。"""
     # 中心をそろえて上下に続く同じ形の箱の幅を比べる。形が違う箱は役割も違うため、比べない。
     problems = []
     for first, second in combinations(boxes, 2):
@@ -360,7 +360,7 @@ def _check_alignment(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
             and ALIGN_TOLERANCE < wide - narrow <= MAX_WIDTH_DIFFERENCE * wide
         ):
             problems.append(
-                f'the boxes "{first.name}" and "{second.name}" in one column have slightly '
+                f'the boxes "{first.name}" and "{second.name}" in one column have '
                 f"different widths ({first.area.width:.0f}bp and {second.area.width:.0f}bp; "
                 "set the widest one as the minimum width of the whole column)"
             )
