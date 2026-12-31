@@ -42,9 +42,9 @@ THEMES = {
             "rose": "FDE5EE F7C1D6 B33F76 A22D68",
         },
         "cycle": ("blue", "red", "amber", "green", "purple"),
-        # `blue-deep` から緑を経て `yellow` へ、明度と色相 (OKLCH の L と H) を等しい幅で進める 11 色。値の差が、
-        # どの範囲でも同じ明るさの差に見える。途中の緑だけが目立たないよう、中間の鮮やかさは抑える。
-        "sequence": "1D6895 237694 2F8492 429091 559C90 67A88D 7BB388 93BE7F B0C670 D2CC5B F9CE44",
+        # 青から緑を経て黄へ、中間で色が濁らないよう調整した 11 色。上の `hues` とは別に定めた値で、両端の色も
+        # `blue-deep` や `yellow` とは一致しない。
+        "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
     },
     "business": {
         "grays": "F3F3F4 E4E4E6 D2D2D4 BCBEC0 A4A6A9 8A8C90 6E7074 515256 333437",
@@ -59,7 +59,7 @@ THEMES = {
         },
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "gray-600", "amber", "green", "purple"),
-        "sequence": "1B4379 255675 2D667A 34777F 3C8883 539783 6CA582 89B37E A9BE79 CCC873 F2CF71",
+        "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
     },
 }
 
