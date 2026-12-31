@@ -33,7 +33,7 @@
 %   - 枠線付きの `open` は、空き枠や未定の項目のように、中身がないことを伝える場合に限って使用する。
 %   - 行列や配列のマス、ニューロンの丸など、短い記号のみが入る要素には `cell` を使用する。形は
 %     `cell, circle` のように、大きさは `minimum width` と `minimum height` で変更する。
-%   - 箱が背景に紛れる場合は、影や枠線を加えず、面を `gray-200` や `blue-light` のように差の大きい色にする。
+%   - 箱が背景に紛れる場合は、影や枠線を加えず、面を `gray-300` や `blue-light` のように差の大きい色にする。
 \boxsample{0}{0}{box}{名前}
 \boxsample{1}{0}{card}{名前}
 \boxsample{2}{0}{pill}{名前}
@@ -49,7 +49,7 @@
 
 \node[area, fit={(-48bp,28bp) ($(5,-1)+(48bp,-40bp)$)}] {};
 % 色見本: 横に 7 色相、縦に 4 段階を並べる。
-% 右端まで全体の幅 892bp に隙間 6bp を加えた 898bp を 7 等分して各色相の送り幅とし、灰色は 892bp を 10 等分する。
+% 右端まで全体の幅 892bp に隙間 6bp を加えた 898bp を 7 等分して各色相の送り幅とし、灰色は 892bp を 9 等分する。
 \group{-2.4}{色}
 % 色の選び方:
 %   - 色の名前は、箱では面、線では線、文字では文字の色になる。面の上の文字は、読みやすい色に自動で変わる。
@@ -62,9 +62,9 @@
     \foreach \level [count=\levelRow from 0] in {light, mid, main, deep}
       \fill[\hue-\level] (898bp/7*\hueCol,16bp-18bp*\levelRow) rectangle ++(898bp/7-6bp,-18bp);}
   \node[note, anchor=base west] at (-44bp,-88bp) {\ttfamily gray};
-  \foreach \grayStep [count=\grayCol from 0] in {50, 100, 200, 300, 400, 500, 600, 700, 800, 900} {
-    \fill[gray-\grayStep] (892bp/10*\grayCol,-72bp) rectangle ++(892bp/10,-24bp);
-    \node[note, anchor=base] at (892bp/10*\grayCol+892bp/20,-112bp) {\ttfamily\grayStep};}
+  \foreach \grayStep [count=\grayCol from 0] in {100, 200, ..., 900} {
+    \fill[gray-\grayStep] (892bp/9*\grayCol,-72bp) rectangle ++(892bp/9,-24bp);
+    \node[note, anchor=base] at (892bp/9*\grayCol+892bp/18,-112bp) {\ttfamily\grayStep};}
 \end{scope}
 
 % 線およびマーカー系スタイル。
@@ -88,7 +88,7 @@
 \draw[flow] ($(0,-7)+(-56bp,-8bp)$) -- node[message=1] {文字} ++(112bp,0); \names{0}{-7}{message=1}
 \draw[guide, shorten <=0bp] ($(1,-7)+(0,28bp)$) -- ++(0,-56bp); \draw[activation] ($(1,-7)+(0,14bp)$) -- ++(0,-28bp); \names{1}{-7}{activation}
 \node[bar, fit={($(2,-7)-(48bp,0)$) ($(2,-7)+(48bp,0)$)}] {名前}; \names{2}{-7}{bar}
-\foreach \barIndex/\barStyle in {0/gray-200, 1/blue-main, 2/gray-200}
+\foreach \barIndex/\barStyle in {0/gray-300, 1/blue-main, 2/gray-300}
   \node[bar, chevron, style/.expanded=\barStyle, fit={($(3,-7)+(-48bp+32bp*\barIndex,0)$) ($(3,-7)+(-16bp+32bp*\barIndex,0)$)}] {\figsize{11}\the\numexpr\barIndex+1}; \names{3}{-7}{bar, chevron}
 \boxsample{4}{-7}{milestone}{}
 

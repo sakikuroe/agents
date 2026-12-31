@@ -6,9 +6,9 @@
 \begin{tikzpicture}[x=72bp, y=44bp]
 % 奇数週の背景縞、8 週目の変更禁止帯、および左端の機能見出しを配置する。
 \foreach \week in {1,...,8} {
-  \ifodd\week \fill[gray-50] (\week-1,0.5) rectangle ++(1,-4); \fi
+  \ifodd\week \fill[gray-100] (\week-1,0.5) rectangle ++(1,-4); \fi
   \node[note] at (\week-0.5,0.9) {\week\ 週};}
-\fill[gray-100] (7,0.5) rectangle ++(1,-4);
+\fill[gray-200] (7,0.5) rectangle ++(1,-4);
 \node[note, strong=11] at (7.5,0) {変更禁止};
 \foreach \feature [count=\row from 0] in {検索, 決済, 通知, 公開}
   \node[anchor=west] at (-1,-\row) {\feature};
@@ -27,7 +27,7 @@
 % 公開マイルストーン、最終工程からの依存矢印、現在時点を示す縦線、および凡例を配置する。
 \node[milestone] (release) at (7.5,-3) {};
 \draw[flow] (6.5,-1) -| (release);
-\draw[guide, gray-700] (\currentWeek,0.6) -- node[pos=1, below] {今日} (\currentWeek,-3.6);
+\draw[guide, gray-800] (\currentWeek,0.6) -- node[pos=1, below] {今日} (\currentWeek,-3.6);
 
 \figlegend{{bar, blue-main}/終わった分, {bar, blue-mid}/残り, {bar, red-main}/実装が延びる見込みの分}
 \end{tikzpicture}
