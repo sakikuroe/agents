@@ -125,8 +125,6 @@ class Span(NamedTuple):
 class Drawing(NamedTuple):
     """塗りまたは線を描画する PDF パスオブジェクト 1 件。"""
 
-    # 描画種別。塗りのみ `"f"`、線のみ `"s"`、両方 `"fs"`。
-    kind: str
     # パスを構成する要素列。線分 `("l", 始点, 終点)` または 3 次ベジェ曲線 `("c", p0, p1, p2, p3)`。
     # 閉じたパスでは始点へ戻る線分を明示的に追加している。
     items: list[tuple]
@@ -278,11 +276,9 @@ def _read_path(
         stroke_width = raw_width.value * _scale(matrix)
 
     # 全頂点・制御点の外接長方形を算出して Drawing として返す。
-    kind = ("f" if is_filled else "") + ("s" if is_stroked.value else "")
     vertices = [point for item in items for point in item[1:]]
     xs, ys = [point.x for point in vertices], [point.y for point in vertices]
     return Drawing(
-        kind,
         items,
         Rect(min(xs), min(ys), max(xs), max(ys)),
         fill_rgb,

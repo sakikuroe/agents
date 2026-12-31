@@ -28,7 +28,7 @@ from itertools import combinations, pairwise, product
 from typing import NamedTuple
 
 import pypdfium2 as pdfium
-from page_contents import Point, Rect, read_drawings, read_spans
+from page_contents import Drawing, Point, Rect, read_drawings, read_spans
 
 # 以下の長さ定数の単位はすべて 1/72 インチ (1bp) である。
 
@@ -119,17 +119,17 @@ def _polylines(items: list[tuple]) -> list[Line]:
     return polylines
 
 
-def _read_shapes(page: pdfium.PdfPage) -> Shapes:
-    """`page` の描画パスを検査用の `Shapes` へ分類・正規化して返す。
+def _classify_shapes(drawings: list[Drawing]) -> Shapes:
+    """`drawings` を検査用の `Shapes` へ分類・正規化して返す。
 
     影や薄すぎる面、線幅 0.9〜3bp の範囲外の線、極淡色の線は除外する。塗りつぶしの三角矢尻は
     線のみの矢尻と同じ「く」の字の 3 点折れ線へ正規化し、先端のとがった帯 (`chevron`) は
     とがらせる前の長方形範囲へ戻す。
     """
     shapes = Shapes([], [], [], [])
-    for drawing in read_drawings(page):
+    for drawing in drawings:
         bounding_rect, first_outline = drawing.rect, _polylines(drawing.items)[0]
-        is_filled = "f" in drawing.kind
+        is_filled = drawing.fill is not None
 
         # 塗りつぶし矢尻 (先端・左翼・根元・右翼・先端の 5 点、根元が左右の中点) を 3 点の折れ線へ正規化する。
         if (
@@ -161,9 +161,9 @@ def _read_shapes(page: pdfium.PdfPage) -> Shapes:
         is_opaque = is_filled and drawing.fill_opacity >= MIN_OPACITY
         if is_opaque and min(bounding_rect.width, bounding_rect.height) > 3:
             shapes.surfaces.append(bounding_rect)
-            if min(drawing.fill) > 0.99 and drawing.kind == "f":
+            if min(drawing.fill) > 0.99 and drawing.color is None:
                 shapes.white.append(bounding_rect)
-        elif drawing.kind == "s" and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
+        elif not is_filled and 0.9 <= drawing.width <= 3 and min(drawing.color) < 0.9:
             shapes.lines.extend(_polylines(drawing.items))
             # 末尾が線分である複数要素パスについて、直前要素が曲線 (丸め角) か 30 度超の屈曲
             # (cos 30° ≒ 0.866 に基づく内積判定 < 0.87) であれば折れ角として記録する。
@@ -230,12 +230,21 @@ def _check_texts(labels: list[NamedArea], formulas: list[NamedArea], shapes: Sha
 
 
 def _check_boxes(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
-    """箱どうしの重なりと、白地上で輪郭が見えない枠線なしの白い箱を検出し、警告文のリストを返す。"""
+    """箱どうしの重なり、箱を横切る線、白地上で輪郭が見えない枠線なしの白い箱を検出し、警告文を返す。"""
     # 辺どうしが接しているだけの箱を誤検出しないよう、一方の箱を四方 1bp 縮小して重なりを判定する。
     problems = []
     for first, second in combinations(boxes, 2):
         if first.area.widen(-1).intersects(second.area):
             problems.append(f'the boxes "{first.name}" and "{second.name}" overlap')
+
+    # 線が箱を横切っていないか調べる。
+    for line in shapes.lines:
+        for name, area in boxes:
+            # 両端が箱の内側 (1bp 許容) にある線は、箱の中に描かれた線とみなして除外する。
+            is_drawn_inside = all(area.widen(1).contains(end) for end in (line[0], line[-1]))
+            # 辺への接続線を誤検出しないよう、箱を 3bp 内側へ縮めた領域を通る場合のみ横切りとする。
+            if not is_drawn_inside and _crosses(line, area.widen(-3)):
+                problems.append(f'a line runs through the box "{name}"')
 
     # 枠線のない白い箱であっても、白以外の色の面 (area など) の上に収まっていれば輪郭を視認できる。
     non_white_surfaces = [surface for surface in shapes.surfaces if surface not in shapes.white]
@@ -265,8 +274,8 @@ def _separates(start: Point, end: Point, first_point: Point, second_point: Point
     return min(signed_distances) < -1 and max(signed_distances) > 1
 
 
-def _check_lines(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
-    """箱貫通・短すぎる矢印・矢印どうしの交差・折れ後の短さ・番号丸への近接を検査して警告文を返す。"""
+def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
+    """矢印の短さ・矢印どうしの交差・最後の角から矢尻までの短さ・番号の丸への近接を検査して警告文を返す。"""
     # `shapes.lines` には矢尻も含まれるため、等長の 2 線分からなる 3 点の「く」の字を矢尻として分離する。
     arrowheads, shafts = [], []
     for line in shapes.lines:
@@ -275,24 +284,11 @@ def _check_lines(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     # 終点から 3bp 以内に矢尻先端が存在する軸線を矢印とみなす。
     arrows = [line for line in shafts if any(abs(line[-1] - tip) < 3 for _, tip, _ in arrowheads)]
 
-    # 各線について箱の貫通と、矢印の全長不足を検査する。
+    # 矢尻を含めた全長が `MIN_ARROW` に満たない矢印を調べる。
     problems = []
-    for line in shapes.lines:
-        start_point, end_point = line[0], line[-1]
-        for name, area in boxes:
-            # 両端が箱の内側 (1bp 許容) にある線は箱内部の装飾線とみなし、貫通判定から除外する。
-            expanded_box = area.widen(1)
-            is_drawn_inside = expanded_box.contains(start_point) and expanded_box.contains(
-                end_point
-            )
-            # 辺への接続線を誤検出しないよう、箱を 3bp 内側へ縮めた領域を横切る場合のみ貫通とする。
-            if _crosses(line, area.widen(-3)) and not is_drawn_inside:
-                problems.append(f'a line runs through the box "{name}"')
-        total_length = sum(abs(p2 - p1) for p1, p2 in pairwise(line))
-        if line in arrows and total_length < MIN_ARROW:
-            nearest_box = min(
-                boxes, key=lambda box: abs(box.area.center - start_point), default=None
-            )
+    for arrow in arrows:
+        if sum(abs(p2 - p1) for p1, p2 in pairwise(arrow)) < MIN_ARROW:
+            nearest_box = min(boxes, key=lambda box: abs(box.area.center - arrow[0]), default=None)
             place_suffix = f' near the box "{nearest_box.name}"' if nearest_box else ""
             problems.append(f"an arrow is too short{place_suffix}")
 
@@ -330,22 +326,21 @@ def _check_lines(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     return problems
 
 
-def _check_thin_lines(page: pdfium.PdfPage, texts: list[NamedArea]) -> list[str]:
+def _check_thin_lines(drawings: list[Drawing], texts: list[NamedArea]) -> list[str]:
     """寸法線や引き出し線などの細い線 (幅 0.5bp 以上 0.9bp 未満) が文字を横切っていないか検査する。
 
     取り消し線のように文字の周辺に収まる短い線と、線より後に描かれた不透明な面で隠れている線は除く。
     """
-    drawings = read_drawings(page)
     problems = []
     for next_index, drawing in enumerate(drawings, 1):
         # 塗りのない細い線のみを対象とし、背景に近い極淡色 (RGB 最小成分 >= 0.9) は除外する。
-        if drawing.kind != "s" or not 0.5 <= drawing.width < 0.9 or min(drawing.color) >= 0.9:
+        if drawing.fill is not None or not 0.5 <= drawing.width < 0.9 or min(drawing.color) >= 0.9:
             continue
         # この線より手前に描画された不透明な面が文字の下にあれば、線は隠れて見えない。
         covering_surfaces = [
             later.rect
             for later in drawings[next_index:]
-            if "f" in later.kind and later.fill_opacity >= MIN_OPACITY
+            if later.fill is not None and later.fill_opacity >= MIN_OPACITY
         ]
         for text, area in texts:
             # 文字の高さ分だけ広げた範囲に線全体が収まる場合は、取り消し線や下線とみなして除外する。
@@ -365,7 +360,8 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
     """
     # ページから文字と図形を抽出し、文字を含み、かつ他の面を内包しない末端の面を箱として特定する。
     labels, formulas = _read_texts(page)
-    shapes = _read_shapes(page)
+    drawings = read_drawings(page)
+    shapes = _classify_shapes(drawings)
     boxes = []
     for surface in shapes.surfaces:
         contained_texts = [text for text, area in labels + formulas if surface.contains(area)]
@@ -375,11 +371,11 @@ def find_layout_problems(page: pdfium.PdfPage) -> list[str]:
         if contained_texts and not has_nested_surface:
             boxes.append(NamedArea(contained_texts[0], surface))
 
-    # テキスト・箱・線・細線の 4 観点で検査し、重複を除いて返す。
+    # 文字・箱・矢印・細い線の 4 観点で検査し、重複を除いて返す。
     problems = [
         *_check_texts(labels, formulas, shapes),
         *_check_boxes(boxes, shapes),
-        *_check_lines(boxes, shapes),
-        *_check_thin_lines(page, labels + formulas),
+        *_check_arrows(boxes, shapes),
+        *_check_thin_lines(drawings, labels + formulas),
     ]
     return list(dict.fromkeys(problems))

@@ -11,8 +11,8 @@
 図の形式は PDF、SVG、PNG から 1 つ以上を選ぶ。処理の流れは次の 4 段階で構成する。
     1. LaTeX とフォントを含むコンテナを用意する (container/Containerfile)。
     2. コンテナ内で latexmk (LuaLaTeX) を実行し、PDF を生成する。見た目は style/figstyle.sty が定める。
-    3. 出来を確かめるための PNG 画像を生成し (preview.py)、配置の乱れがあれば警告を標準エラー出力へ
-       表示する (layout_check.py)。どの形式を選んだ場合も必ず行う。
+    3. 出来を確かめるための PNG 画像を生成し、配置の乱れがあれば警告を標準エラー出力へ表示する
+       (layout_check.py)。どの形式を選んだ場合も必ず行う。
     4. 選ばれた形式の図を、組版した PDF から書き出す。
 
 確認用画像および中間ファイルは、ソースと同じディレクトリー内の .cache/ に保存する。.cache/ は git の
@@ -44,7 +44,6 @@ from fontTools.ttLib import TTFont
 # 同ディレクトリーの補助モジュールを読み込む前にバイトコード書き出しを無効化する。
 sys.dont_write_bytecode = True
 from layout_check import find_layout_problems
-from preview import write_previews
 
 # このスキルのルートディレクトリー。scripts/ の 1 つ上の階層に位置する。
 SKILL_DIR = Path(__file__).resolve().parent.parent
@@ -121,52 +120,42 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(source_path: Path, image_id: str) -> list[str]:
-    """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
+def run_in_container(
+    command: list[str | Path], work_dir: Path, image_id: str
+) -> subprocess.CompletedProcess[str]:
+    """`command` をコンテナ内で `work_dir` を作業ディレクトリーとして実行し、終了コードと出力を返す。
 
-    作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
-    ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
-    外部へのネットワーク通信も無効化する。
-    実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
+    コンテナから見えるホスト側のディレクトリーは、読み書きできる `work_dir` と、読み取り専用のスキルの
+    ディレクトリーのみで、ネットワークにも接続できない。どちらもホスト側と同じパスで見えるため、`command` には
+    ホスト側のパスをそのまま指定できる。コマンドが失敗しても例外は送出しない。
     """
-    # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
-    command = [
-        "podman",
-        "run",
-        "--rm",
-        "--init",
-        "--network=none",
-        f"--workdir={source_path.parent}",
-    ]
+    podman_command = ["podman", "run", "--rm", "--init", "--network=none", f"--workdir={work_dir}"]
     # SELinux が有効な環境 (Fedora など) で、ホスト側のファイルラベルを書き換える `:z` を使わずに
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
-    command.append("--security-opt=label=disable")
+    podman_command.append("--security-opt=label=disable")
     # style/ を TEXINPUTS に通し、長いエラー・警告行の折り返しを防ぐため max_print_line=1000 を指定する。
-    command += [f"--env=TEXINPUTS={SKILL_DIR / 'style'}:", "--env=max_print_line=1000"]
-    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
-    for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
-        command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
-    command.append(image_id)
-    return command
+    podman_command += [f"--env=TEXINPUTS={SKILL_DIR / 'style'}:", "--env=max_print_line=1000"]
+    # work_dir と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
+    for mount_dir, mode in {SKILL_DIR: "ro", work_dir: "rw"}.items():
+        podman_command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
+    return subprocess.run(
+        [*podman_command, image_id, *command],
+        capture_output=True,
+        text=True,
+        errors="replace",
+        check=False,
+    )
 
 
-def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
-    """`source_path` をコンテナ内の latexmk (LuaLaTeX) で組版し、`build_dir` に出力された PDF のパスを返す。
+def compile_pdf(source_path: Path, build_dir: Path, image_id: str) -> Path:
+    """`source_path` を latexmk (LuaLaTeX) で組版し、`build_dir` に出力された PDF のパスを返す。
 
-    `build_dir` は初期化した上で使用し、中間ファイルもすべてそこへ書き出す。フォントにない文字がある場合は
-    警告を標準エラー出力へ表示して処理を継続する。コンテナ起動や組版に失敗した場合はログの末尾を
-    表示して終了する。
+    中間ファイルもすべて `build_dir` へ書き出す。フォントにない文字がある場合は警告を標準エラー出力へ
+    表示して処理を継続する。コンテナ起動や組版に失敗した場合はログの末尾を表示して終了する。
     """
-    # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
-    # 初回実行時は存在しないため、削除時の不在エラーは無視する。
-    shutil.rmtree(build_dir, ignore_errors=True)
-    build_dir.mkdir()
-
-    command = container_command(source_path, image_id)
-    command += ["latexmk", "-lualatex", "-silent", "-interaction=nonstopmode", "-halt-on-error"]
+    command = ["latexmk", "-lualatex", "-silent", "-interaction=nonstopmode", "-halt-on-error"]
     command += ["-file-line-error", f"-outdir={build_dir}", source_path.name]
-    # 失敗時は LaTeX のログを表示して終了させるため check=False とする。
-    result = subprocess.run(command, capture_output=True, text=True, errors="replace", check=False)
+    result = run_in_container(command, source_path.parent, image_id)
     # LaTeX 起動前に失敗した場合は .log が生成されないため、latexmk の標準出力・標準エラー出力を使う。
     log_path = build_dir / f"{source_path.stem}.log"
     log_text = (
@@ -180,100 +169,67 @@ def compile_pdf(source_path: Path, image_id: str, build_dir: Path) -> Path:
     return build_dir / f"{source_path.stem}.pdf"
 
 
-def report(pdf_path: Path, work_dir: Path) -> list[str]:
-    """`pdf_path` の寸法と確認用 PNG の案内を標準出力へ、配置チェックの警告を標準エラー出力へ表示する。
+def write_pdf(pdf_path: Path, output_dir: Path) -> Path:
+    """`pdf_path` を、表示に使われないデータを除いて小さくした上で `output_dir` へ同じ名前で書き出す。
 
-    確認用 PNG は `work_dir` に書き出す。戻り値はページごとの名前 (拡張子を除いたファイル名) のリストであり、
-    SVG と PNG の図のファイル名にも使用する。
+    戻り値は書き出した PDF のパスである。
     """
-    with pdfium.PdfDocument(pdf_path) as document:
-        # 先頭ページの寸法をポイント単位 (1/72 インチ) からミリメートルへ換算して表示する。
-        width_mm, height_mm = (side / 72 * 25.4 for side in document[0].get_size())
-        print(f"size: {width_mm:.0f} x {height_mm:.0f} mm")
+    # LuaLaTeX は、1 書体あたり約 60 KB の文字コード対応表 (cmap) もフォントとともに PDF へ埋め込む。
+    # CID フォントの表示や検索には使われない表であるため、フォント名の表 (name) とともに取り除く。
+    # 貼り込んだ PDF に含まれうる CID 以外のフォントは、表示に cmap を必要とするため変更しない。
+    figure_path = output_dir / pdf_path.name
+    with pikepdf.open(pdf_path) as document:
+        cid_fonts = [
+            item
+            for item in document.objects
+            if isinstance(item, pikepdf.Dictionary) and item.get("/Subtype") == "/CIDFontType2"
+        ]
+        for cid_font in cid_fonts:
+            # 貼り込んだ PDF では、フォントが埋め込まれていない場合がある。
+            font_file = cid_font.FontDescriptor.get("/FontFile2")
+            if font_file is None:
+                continue
+            font = TTFont(io.BytesIO(font_file.read_bytes()), recalcBBoxes=False)
+            for tag in ("cmap", "name"):
+                if tag in font:
+                    del font[tag]
+            font_data = io.BytesIO()
+            font.save(font_data)
+            font_file.write(font_data.getvalue())
+            font_file.Length1 = len(font_data.getvalue())
+        document.save(figure_path)
+    return figure_path
 
-        # 複数ページの場合は 1 始まりの連番を付与する。
-        page_names = [pdf_path.stem]
-        if len(document) > 1:
-            page_names = [
-                f"{pdf_path.stem}-{page_number}" for page_number in range(1, len(document) + 1)
-            ]
-        print(write_previews(document, page_names, work_dir, scale=PREVIEW_SCALE))
 
-        # 各ページの配置の乱れを検査し、検出された警告をページ番号付きで標準エラー出力へ出力する。
-        for page_number, page in enumerate(document, 1):
-            for problem in find_layout_problems(page):
-                print(f"warning: page {page_number}: {problem}", file=sys.stderr)
-    return page_names
-
-
-def write_figures(
-    pdf_path: Path,
-    source_path: Path,
-    page_names: list[str],
-    image_id: str,
-    *,
-    formats: list[str],
-    scale: float,
+def write_svgs(
+    pdf_path: Path, page_names: list[str], output_dir: Path, image_id: str
 ) -> list[Path]:
-    """`pdf_path` を `formats` の各形式で `source_path` と同じディレクトリーへ書き出し、パスのリストを返す。
+    """`pdf_path` の各ページを `<ページの名前>.svg` として `output_dir` へ書き出し、パスのリストを返す。
 
-    PDF は 1 つのファイル、SVG と PNG はページごとに `page_names` の名前を付けたファイルになる。`scale` は
-    PNG の 1bp あたりの画素数を表す。SVG への変換に失敗した場合はエラーを表示して終了する。
+    変換はコンテナ内で行うため、`pdf_path` は `output_dir` の中になければならない。変換に失敗した場合は
+    エラーを表示して終了する。
     """
-    figure_paths: list[Path] = []
-
-    if "pdf" in formats:
-        figure_paths.append(source_path.with_suffix(".pdf"))
-        # LuaLaTeX は、1 書体あたり約 60 KB の文字コード対応表 (cmap) もフォントとともに PDF へ埋め込む。
-        # CID フォントの表示や検索には使われない表であるため、フォント名の表 (name) とともに取り除く。
-        # 貼り込んだ PDF に含まれうる CID 以外のフォントは、表示に cmap を必要とするため変更しない。
-        with pikepdf.open(pdf_path) as document:
-            cid_fonts = [
-                item
-                for item in document.objects
-                if isinstance(item, pikepdf.Dictionary) and item.get("/Subtype") == "/CIDFontType2"
-            ]
-            for cid_font in cid_fonts:
-                # 貼り込んだ PDF では、フォントが埋め込まれていない場合がある。
-                font_file = cid_font.FontDescriptor.get("/FontFile2")
-                if font_file is None:
-                    continue
-                font = TTFont(io.BytesIO(font_file.read_bytes()), recalcBBoxes=False)
-                for tag in ("cmap", "name"):
-                    if tag in font:
-                        del font[tag]
-                font_data = io.BytesIO()
-                font.save(font_data)
-                font_file.write(font_data.getvalue())
-                font_file.Length1 = len(font_data.getvalue())
-            document.save(figure_paths[-1])
-
-    if "svg" in formats:
-        svg_paths = [source_path.with_name(f"{name}.svg") for name in page_names]
-        # pdftocairo は 1 回の呼び出しで 1 ページのみ SVG 化するため、コンテナ内のシェルループで一括処理する。
-        convert_script = """
-            pdf=$1; shift
-            page=1
-            for svg; do
-                pdftocairo -svg -f "$page" -l "$page" "$pdf" "$svg" || exit
-                page=$((page + 1))
-            done
-        """
-        command = container_command(source_path, image_id)
-        command += ["sh", "-c", convert_script, "sh", str(pdf_path), *map(str, svg_paths)]
-        # 失敗時に自前のエラー文言で終了させるため check=False とする。
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+    svg_paths = [output_dir / f"{name}.svg" for name in page_names]
+    for page_number, svg_path in enumerate(svg_paths, 1):
+        # pdftocairo は 1 回の呼び出しで 1 ページのみを SVG へ変換する。
+        command = ["pdftocairo", "-svg", "-f", str(page_number), "-l", str(page_number)]
+        result = run_in_container([*command, pdf_path, svg_path], output_dir, image_id)
         if result.returncode:
             sys.exit(f"error: failed to write the SVG\n{result.stderr}")
-        figure_paths += svg_paths
+    return svg_paths
 
-    if "png" in formats:
-        with pdfium.PdfDocument(pdf_path) as document:
-            for page, name in zip(document, page_names, strict=True):
-                figure_paths.append(source_path.with_name(f"{name}.png"))
-                page.render(scale=scale).to_pil().save(figure_paths[-1])
 
-    return figure_paths
+def write_pngs(
+    document: pdfium.PdfDocument, page_names: list[str], output_dir: Path, *, scale: float
+) -> list[Path]:
+    """`document` の各ページを `<ページの名前>.png` として `output_dir` へ書き出し、パスのリストを返す。
+
+    `scale` は 1bp (1/72 インチ) あたりの画素数を表す。
+    """
+    png_paths = [output_dir / f"{name}.png" for name in page_names]
+    for page, png_path in zip(document, png_paths, strict=True):
+        page.render(scale=scale).to_pil().save(png_path)
+    return png_paths
 
 
 def main() -> None:
@@ -289,26 +245,46 @@ def main() -> None:
         sys.exit(f"error: file not found: {args.source}")
     if source_path.suffix != ".tex":
         sys.exit(f"error: expected a .tex file: {args.source}")
-
-    # コンテナを用意し、ソース別の作業ディレクトリーを .cache/ 配下に作成する。
     image_id = prepare_container(rebuild=args.rebuild)
+
+    # 確認用画像と中間ファイルを置くディレクトリーを、前回の内容が残らないよう毎回作り直す。
     # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
     cache_dir = source_path.parent / ".cache"
-    work_dir = cache_dir / source_path.name
-    work_dir.mkdir(parents=True, exist_ok=True)
+    preview_dir = cache_dir / source_path.name
+    build_dir = preview_dir / "build"
+    shutil.rmtree(preview_dir, ignore_errors=True)
+    build_dir.mkdir(parents=True)
     # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
     if not (cache_dir / ".gitignore").exists():
         (cache_dir / ".gitignore").write_text("*\n")
 
-    # 図を組版し、確認用画像と配置の警告を出力する。
-    pdf_path = compile_pdf(source_path, image_id, work_dir / "build")
-    page_names = report(pdf_path, work_dir)
+    pdf_path = compile_pdf(source_path, build_dir, image_id)
+    with pdfium.PdfDocument(pdf_path) as document:
+        # ページごとのファイル名 (拡張子を除く) を決める。2 ページ以上ある場合は 1 始まりの連番を付与する。
+        page_names = [source_path.stem]
+        if len(document) > 1:
+            page_names = [f"{source_path.stem}-{number}" for number in range(1, len(document) + 1)]
 
-    # 選ばれた形式の図をソースと同じディレクトリーへ書き出し、そのパスを表示する。
-    for figure_path in write_figures(
-        pdf_path, source_path, page_names, image_id, formats=args.formats, scale=args.scale
-    ):
-        print(f"figure: {figure_path}")
+        # 図の出来を確かめるための情報として、寸法、確認用画像の場所、配置の警告を表示する。
+        # 寸法は、先頭ページのものをポイント単位 (1/72 インチ) からミリメートルへ換算する。
+        width_mm, height_mm = (side / 72 * 25.4 for side in document[0].get_size())
+        print(f"size: {width_mm:.0f} x {height_mm:.0f} mm")
+        for preview_path in write_pngs(document, page_names, preview_dir, scale=PREVIEW_SCALE):
+            print(f"preview: {preview_path}")
+        for page_number, page in enumerate(document, 1):
+            for problem in find_layout_problems(page):
+                print(f"warning: page {page_number}: {problem}", file=sys.stderr)
+
+        # 選ばれた形式の図をソースと同じディレクトリーへ書き出し、その場所を表示する。
+        figure_paths: list[Path] = []
+        if "pdf" in args.formats:
+            figure_paths.append(write_pdf(pdf_path, source_path.parent))
+        if "svg" in args.formats:
+            figure_paths += write_svgs(pdf_path, page_names, source_path.parent, image_id)
+        if "png" in args.formats:
+            figure_paths += write_pngs(document, page_names, source_path.parent, scale=args.scale)
+        for figure_path in figure_paths:
+            print(f"figure: {figure_path}")
 
 
 if __name__ == "__main__":
