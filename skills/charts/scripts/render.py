@@ -1,10 +1,10 @@
-"""コンテナ内でグラフプログラムを実行し、PDF と確認用 PNG 画像を書き出すスクリプト。
+"""コンテナ内でグラフプログラムを実行し、選ばれた形式のグラフと確認用 PNG 画像を書き出すスクリプト。
 
 グラフ中の文字と数式は LaTeX で組版する。matplotlib は PDF を直接書き出さず、図を LaTeX 用の描画命令の
 ファイル (.pgf) として書き出し、それを LuaLaTeX が PDF に変換する。
 
-build.py からコンテナ内で呼び出される。標準出力には、書き出した PDF と SVG、および確認用 PNG 画像の
-場所を出力する。グラフプログラム自身の標準出力、配置チェックの警告、およびエラーメッセージはすべて
+build.py からコンテナ内で呼び出される。標準出力には、グラフの寸法と、確認用 PNG 画像および
+書き出したグラフの場所を出力する。グラフプログラム自身の標準出力、配置チェックの警告、およびエラーメッセージはすべて
 標準エラー出力へ送る。
 """
 
@@ -24,7 +24,9 @@ import pypdfium2 as pdfium
 from layout_check import find_layout_problems
 from matplotlib.backends.backend_pgf import _get_preamble
 from matplotlib.figure import Figure
-from preview import write_previews
+
+# 確認用画像の倍率。1bp を 2 画素で描画し、小さな文字まで読み取れる大きさにする。
+PREVIEW_SCALE = 2
 
 
 def run_program(source_path: Path) -> list[Figure]:
@@ -50,15 +52,10 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     """`figures` の全図を 1 図 1 ページの単一 PDF にまとめて `build_dir` へ出力し、そのパスを返す。
 
     各図を .pgf として書き出し、それらを読み込む 1 本の TeX ソースを LuaLaTeX で PDF に変換する。
-    中間ファイルはすべて `build_dir` を初期化した上でそこへ書き出す。LaTeX の起動を 1 回に集約して
+    中間ファイルもすべて `build_dir` へ書き出す。LaTeX の起動を 1 回に集約して
     処理時間を短縮する。フォントに存在しない文字が検出された場合は警告を標準エラー出力へ表示して
     処理を継続する。LuaLaTeX の組版が失敗した場合は、LaTeX の出力の末尾とログの場所を表示して終了する。
     """
-    # 前回の中間ファイルが残らないよう出力ディレクトリーを毎回作り直す。
-    # 初回実行時は存在しないため、削除時の不在エラーは無視する。
-    shutil.rmtree(build_dir, ignore_errors=True)
-    build_dir.mkdir()
-
     # 各図を .pgf として書き出し、図ごとのページ寸法を設定して 1 本の TeX ソースへまとめる。
     # \hoffset と \voffset に -1in を指定し、TeX 既定の左・上 1 インチの余白を打ち消す。
     page_commands = []
@@ -112,8 +109,41 @@ def typeset(figures: list[Figure], build_dir: Path) -> Path:
     return tex_path.with_suffix(".pdf")
 
 
+def write_pdfs(document: pdfium.PdfDocument, names: list[str], output_dir: Path) -> list[Path]:
+    """`document` の各ページを 1 ページの `<名前>.pdf` として `output_dir` へ書き出し、パスのリストを返す。"""
+    pdf_paths = [output_dir / f"{name}.pdf" for name in names]
+    for page_index, pdf_path in enumerate(pdf_paths):
+        with pdfium.PdfDocument.new() as single_pdf:
+            single_pdf.import_pages(document, [page_index])
+            single_pdf.save(pdf_path)
+    return pdf_paths
+
+
+def write_svgs(pdf_path: Path, names: list[str], output_dir: Path) -> list[Path]:
+    """`pdf_path` の各ページを `<名前>.svg` として `output_dir` へ書き出し、パスのリストを返す。"""
+    svg_paths = [output_dir / f"{name}.svg" for name in names]
+    for page_number, svg_path in enumerate(svg_paths, 1):
+        # pdftocairo は 1 回の呼び出しで 1 ページのみを SVG へ変換する。
+        command = ["pdftocairo", "-svg", "-f", str(page_number), "-l", str(page_number)]
+        subprocess.run([*command, pdf_path, svg_path], check=True)
+    return svg_paths
+
+
+def write_pngs(
+    document: pdfium.PdfDocument, names: list[str], output_dir: Path, *, scale: float
+) -> list[Path]:
+    """`document` の各ページを `<名前>.png` として `output_dir` へ書き出し、パスのリストを返す。
+
+    `scale` は 1bp (1/72 インチ) あたりの画素数を表す。
+    """
+    png_paths = [output_dir / f"{name}.png" for name in names]
+    for page, png_path in zip(document, png_paths, strict=True):
+        page.render(scale=scale).to_pil().save(png_path)
+    return png_paths
+
+
 def main() -> None:
-    """引数を解析し、グラフの実行・組版・配置検査・PDF/SVG/PNG の書き出しを行う。
+    """引数を解析し、グラフの実行・組版・配置検査と、選ばれた形式での書き出しを行う。
 
     図が 1 つも生成されなかった場合は、エラーを表示して非 0 で終了する。プログラムの実行中や組版中に
     発生した例外は捕捉せず、Python の標準のトレースバックを表示して終了する。
@@ -121,56 +151,57 @@ def main() -> None:
     # build.py から渡された引数を解析する。
     parser = argparse.ArgumentParser()
     parser.add_argument("source", type=Path)
+    parser.add_argument("--format", dest="formats", action="append")
     parser.add_argument("--scale", type=float)
-    parser.add_argument("--svg", action="store_true")
     args = parser.parse_args()
 
-    # 確認用 PNG と中間ファイルを置く作業ディレクトリーを、ソース別に .cache/ 配下へ作成する。
+    # 確認用画像と中間ファイルを置くディレクトリーを、前回の内容が残らないよう毎回作り直す。
     # 拡張子だけが異なる同名のソースと混ざらないよう、ディレクトリー名には拡張子も含める。
     cache_dir = args.source.parent / ".cache"
-    work_dir = cache_dir / args.source.name
-    work_dir.mkdir(parents=True, exist_ok=True)
+    preview_dir = cache_dir / args.source.name
+    build_dir = preview_dir / "build"
+    shutil.rmtree(preview_dir, ignore_errors=True)
+    build_dir.mkdir(parents=True)
     # .cache/ 配下の確認用画像や中間ファイルを git の追跡対象から除外する。
     if not (cache_dir / ".gitignore").exists():
         (cache_dir / ".gitignore").write_text("*\n")
 
-    # グラフプログラムの実行、PDF への一括組版、および配置検査を順に行う。
+    # グラフプログラムを実行し、得られた図を 1 図 1 ページの PDF に組版する。
     figures = run_program(args.source)
     if not figures:
         sys.exit("error: the script made no figure")
-    combined_pdf = typeset(figures, work_dir / "build")
-    figure_problems = [find_layout_problems(figure) for figure in figures]
+    combined_pdf = typeset(figures, build_dir)
 
-    # 図が複数ある場合はソース名の末尾に図のラベルまたは 1 始まりの連番を付与する。
-    figure_stems = [args.source.stem]
+    # 図ごとのファイル名 (拡張子を除く) を決める。図が複数ある場合は、図のラベルまたは 1 始まりの連番を付与する。
+    names = [args.source.stem]
     if len(figures) > 1:
-        figure_stems = [
+        names = [
             f"{args.source.stem}-{figure.get_label() or figure_number}"
             for figure_number, figure in enumerate(figures, 1)
         ]
 
-    # まとめた PDF を 1 図 1 ファイルに分割してプログラムと同じディレクトリーへ書き出し、場所・寸法・警告を
-    # 出力する。最後に確認用 PNG を生成する。
     with pdfium.PdfDocument(combined_pdf) as document:
-        for page_index, (stem, warnings) in enumerate(
-            zip(figure_stems, figure_problems, strict=True)
-        ):
-            # 図のラベルに "." が含まれる場合でも拡張子が欠けないよう with_suffix は使わない。
-            pdf_path = args.source.with_name(f"{stem}.pdf")
-            with pdfium.PdfDocument.new() as single_pdf:
-                single_pdf.import_pages(document, [page_index])
-                single_pdf.save(pdf_path)
+        # グラフの出来を確かめるための情報として、寸法、確認用画像の場所、配置の警告を表示する。
+        for name, page in zip(names, document, strict=True):
+            # PDF の寸法はポイント単位 (1/72 インチ) のため、ミリメートルへ換算する。
+            width_mm, height_mm = (side / 72 * 25.4 for side in page.get_size())
+            print(f"size: {name}: {width_mm:.0f} x {height_mm:.0f} mm")
+        for preview_path in write_pngs(document, names, preview_dir, scale=PREVIEW_SCALE):
+            print(f"preview: {preview_path}")
+        for name, figure in zip(names, figures, strict=True):
+            for problem in find_layout_problems(figure):
+                print(f"warning: {name}: {problem}", file=sys.stderr)
 
-            # PDF の寸法はポイント単位 (1/72 インチ) のため、25.4 / 72 を掛けてミリメートルへ換算する。
-            width_mm, height_mm = (side / 72 * 25.4 for side in document[page_index].get_size())
-            print(f"{pdf_path} ({width_mm:.0f} x {height_mm:.0f} mm)")
-            if args.svg:
-                svg_path = args.source.with_name(f"{stem}.svg")
-                subprocess.run(["pdftocairo", "-svg", pdf_path, svg_path], check=True)
-                print(svg_path)
-            for warning in warnings:
-                print(f"warning: {stem}: {warning}", file=sys.stderr)
-        print(write_previews(document, figure_stems, work_dir, scale=args.scale))
+        # 選ばれた形式のグラフをプログラムと同じディレクトリーへ書き出し、その場所を表示する。
+        figure_paths: list[Path] = []
+        if "pdf" in args.formats:
+            figure_paths += write_pdfs(document, names, args.source.parent)
+        if "svg" in args.formats:
+            figure_paths += write_svgs(combined_pdf, names, args.source.parent)
+        if "png" in args.formats:
+            figure_paths += write_pngs(document, names, args.source.parent, scale=args.scale)
+        for figure_path in figure_paths:
+            print(f"figure: {figure_path}")
 
 
 if __name__ == "__main__":
