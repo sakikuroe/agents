@@ -5,9 +5,9 @@
 \begin{tikzpicture}
 % 投稿者から動画変換ワーカーまでの主要コンポーネントと、サーバー側をまとめる領域を配置する。
 \node[pill]             (user)   at (0,0)  {投稿者};
-\node[card]             (api)    at (1,0)  {受付 API};
+\node[box, white]       (api)    at (1,0)  {受付 API};
 \node[queue, blue-main] (queue)  at (2,0)  {変換待ち};
-\node[card]             (worker) at (3,0)  {動画の変換};
+\node[box, white]       (worker) at (3,0)  {動画の変換};
 \node[database]         (store)  at (2,-1) {動画の保存先};
 \node[area=サーバー側, fit=(api)(queue)(worker)(store)] {};
 

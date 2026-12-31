@@ -27,11 +27,13 @@
 \group{0.12}{箱}
 % 箱の選び方:
 %   - 処理、組織、作業の段階など、たいていの対象には、影も枠線もない `box` を使用する。
-%   - `card` は、領域の上に並べた部品のように、台から浮いた 1 枚ずつの札に見せる場合に限って使用する。
-%     影は、面を何色にしても消えない。
+%   - 領域の中の箱は、`box, white` と書いて白くする。白い背景の上では見えなくなるため、領域の外では使用しない。
+%   - 影付きの `card` は、重なったカードや画面上の小窓のように、浮いていること自体を伝える場合に限って
+%     使用する。影は、面を何色にしても消えない。
+%   - 枠線付きの `open` は、空き枠や未定の項目のように、中身がないことを伝える場合に限って使用する。
 %   - 行列や配列のマス、ニューロンの丸など、短い記号のみが入る要素には `cell` を使用する。形は
 %     `cell, circle` のように、大きさは `minimum width` と `minimum height` で変更する。
-%   - 箱が背景に紛れる場合は、枠線を加えず、面を `gray-200` や `blue-light` のように差の大きい色にする。
+%   - 箱が背景に紛れる場合は、影や枠線を加えず、面を `gray-200` や `blue-light` のように差の大きい色にする。
 \boxsample{0}{0}{box}{名前}
 \boxsample{1}{0}{card}{名前}
 \boxsample{2}{0}{pill}{名前}
@@ -41,7 +43,7 @@
 \boxsample{0}{-1}{hatched}{名前}
 \boxsample{1}{-1}{cell}{42}
 \boxsample{2}{-1}{box, blue-main}{名前}
-\boxsample{3}{-1}{card, green-light}{名前}
+\boxsample{3}{-1}{box, white}{名前}
 \boxsample{4}{-1}{database, amber-mid}{名前}
 \node[box] at (5,-1) {名前\subtext{補助}}; \node[note, anchor=base] at ($(5,-1)+(0,-44bp)$) {\ttfamily 名前\textbackslash subtext\{補助\}};
 

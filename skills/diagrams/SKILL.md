@@ -24,8 +24,8 @@ description: >-
 \begin{document}
 \begin{tikzpicture}
 \node[pill]            (reader) at (0,0)    {読者};
-\node[card, blue-main] (edge)   at (1,0)    {配信サーバー};
-\node[card]            (cache)  at (2,0.5)  {キャッシュ};
+\node[box, blue-main]  (edge)   at (1,0)    {配信サーバー};
+\node[box, white]      (cache)  at (2,0.5)  {キャッシュ};
 \node[database]        (origin) at (2,-0.5) {原本};
 \node[area=配信側, fit=(edge)(cache)(origin)] {};
 
@@ -43,6 +43,7 @@ description: >-
 - 座標の 1 単位は、標準の箱 1 つに間隔を加えた 1 マス (横 168bp、縦 92bp) です。箱は整数の座標に置き、2 つに枝分かれさせる場合は上下に 0.5 ずつずらします。
 - 間隔が足りない場合は、箱を 1 つずつ動かさず、`\begin{tikzpicture}[x=200bp]` のようにマスの大きさを変えます。
 - スタイルは、`box, blue-main` や `flow, async` のように、種類に色や性質を加えて指定します。
+- 箱は、影も枠線もない `box` を基本とし、領域の中では `box, white` と書いて白くします。影の付く `card` と枠線の付く `open` は、箱を目立たせる目的では使用しません。
 - `blue-main` のような濃い色で塗る要素は、結論の主役の 1 か所に絞ります。位置や色の違いは読み手に意味があると受け取られるため、意味のない違いを作りません。
 - 図の中の文字は、ものや操作の名前、値、記号などの短い言葉にとどめ、対象のすぐそばに置きます。
 - 計算で決まる位置や規則的に並ぶ要素は、計算結果の数値ではなく、式や `\foreach` で書きます。
