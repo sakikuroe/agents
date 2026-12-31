@@ -166,8 +166,8 @@ def read_spans(page: pdfium.PdfPage) -> list[Span]:
     """`page` 上の文字を同一書式・同一行の `Span` にまとめて PDF の描画順で返す。
 
     PDF では 1 つの語が複数のテキストオブジェクトに分かれることがある。直前と書体・サイズ
-    (差 0.01bp 未満) が一致し、ベースラインのずれが文字サイズの 10% 以下かつ間隔が文字サイズ以下で
-    あれば、同一 `Span` へ連結する。空白のみのオブジェクトは除外する。
+    (差 0.01bp 未満) が一致し、ベースラインのずれが文字サイズの 10% 以下かつ左右の間隔が文字サイズ
+    以下であれば、同一 `Span` へ連結する。空白のみのオブジェクトは除外する。
     """
     spans: list[Span] = []
     text_page = page.get_textpage()
@@ -186,7 +186,8 @@ def read_spans(page: pdfium.PdfPage) -> list[Span]:
             and font_name == spans[-1].font
             and abs(font_size - spans[-1].size) < 0.01
             and abs(baseline - spans[-1].baseline) <= 0.1 * font_size
-            and left - spans[-1].right <= font_size
+            # 右側の文字が先に描かれると差は負になるため、絶対値で左右どちらの離れ方も調べる。
+            and abs(left - spans[-1].right) <= font_size
         ):
             spans[-1] = spans[-1]._replace(
                 text=spans[-1].text + text,
