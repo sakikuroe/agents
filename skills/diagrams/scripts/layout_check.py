@@ -41,6 +41,8 @@ TEXT_MARGIN = 1.5
 MIN_PADDING = 3
 # 矢印全体の最小長さ (bp)。figstyle.sty の矢尻長 8bp の 2 倍とし、矢尻を除いた軸長が矢尻以上になるようにする。
 MIN_ARROW = 16
+# 他の線の上から出る矢印の最小長さ (bp)。向きは元の線から続けて読めるため、矢尻長 8bp に軸が 2bp 見えればよい。
+MIN_BRANCH = 10
 # 折れた矢印における、最後の角から矢尻の根元までの最小直線長さ (bp)。
 MIN_ARROW_END = 2
 # 番号の丸の縁と他の矢印の中心線との間に必要な最小間隔 (bp)。
@@ -296,6 +298,11 @@ def _near(point: Point, boxes: list[NamedArea]) -> str:
     return f' near the box "{nearest_box.name}"' if nearest_box else ""
 
 
+def _is_on(point: Point, line: Line) -> bool:
+    """`point` が折れ線 `line` の線上 (距離 1bp 未満) にあるかを返す。"""
+    return any(abs(point - line_point) < 1 for line_point in _walk(line))
+
+
 def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     """矢印の短さ・矢印どうしの交差・最後の角から矢尻までの短さ・番号の丸への近接を検査して警告文を返す。"""
     # `shapes.lines` には矢尻も含まれるため、等長の 2 線分からなる 3 点の「く」の字を矢尻として分離する。
@@ -306,11 +313,27 @@ def _check_arrows(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
     # 終点から 3bp 以内に矢尻先端が存在する軸線を矢印とみなす。
     arrows = [line for line in shafts if any(abs(line[-1] - tip) < 3 for _, tip, _ in arrowheads)]
 
-    # 矢尻を含めた全長が `MIN_ARROW` に満たない矢印を調べる。
+    # figstyle.sty の `\connect` は、始点から幹まで、幹、幹から終点までを別々の線で描く。矢印の始点が載る線を幹とみなす。
+    trunks = [
+        line
+        for line in shafts
+        if any(_is_on(arrow[0], line) for arrow in arrows if arrow is not line)
+    ]
+
+    # 矢尻を含めた全長が下限に満たない矢印を調べる。
     problems = []
     for arrow in arrows:
-        if sum(abs(p2 - p1) for p1, p2 in pairwise(arrow)) < MIN_ARROW:
+        is_branch = any(_is_on(arrow[0], trunk) for trunk in trunks if trunk is not arrow)
+        min_length = MIN_BRANCH if is_branch else MIN_ARROW
+        if sum(abs(p2 - p1) for p1, p2 in pairwise(arrow)) < min_length:
             problems.append(f"an arrow is too short{_near(arrow[0], boxes)}")
+
+    # 以降の検査では、幹と、始点から幹まで届く線も矢印として扱う。
+    arrows = [
+        line
+        for line in shafts
+        if line in arrows + trunks or any(_is_on(line[-1], trunk) for trunk in trunks)
+    ]
 
     # 矢印の線分ペアどうしが互いに相手の両側へ分かれる場合を交差として検出する (分岐・合流は除外)。
     for first_arrow, second_arrow in combinations(arrows, 2):
@@ -383,7 +406,7 @@ def _check_alignment(boxes: list[NamedArea], shapes: Shapes) -> list[str]:
         ):
             problems.append(
                 f"two lines{_near(start_a if is_branch else end_a, boxes)} bend at slightly "
-                "different positions (give the boxes at their other ends the same size)"
+                "different positions (draw them with one \\connect)"
             )
     return problems
 

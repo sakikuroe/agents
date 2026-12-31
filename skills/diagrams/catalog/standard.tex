@@ -35,7 +35,7 @@
 %     `cell, circle` のように、大きさは `minimum width` と `minimum height` で変更する。
 %   - 箱が背景に紛れる場合は、影や枠線を加えず、面を `gray-300` や `blue-light` のように差の大きい色にする。
 %   - 上下に並ぶ同じ役割の箱は、文字が最も長い箱に合わせて、同じ `minimum width` を指定する。箱の幅は文字の
-%     長さに応じて広がるため、指定しないと意味のない大小が生じ、枝分かれした矢印の曲がる位置もずれる。
+%     長さに応じて広がるため、指定しないと意味のない大小が生じる。
 %   - 順番の番号や補足は、名前と 1 行に続けず、分けて書く。箱の中央に名前だけが並び、箱どうしを比べやすく
 %     なる。番号は `\node[strong=13, anchor=west] at ([xshift=14bp]a.west) {1};` のように箱の左端へ、補足は
 %     `名前\subtext{補足}` のように 2 行目へ置く。左右の列に共通する段の名前は、段の左端に 1 回だけ書く。
@@ -85,8 +85,13 @@
 \linesample{0}{-5.5}{brace}{node[above] {文字}}
 \draw[flow] ($(1,-5.5)+(-56bp,-18bp)$) to[elbow] ($(1,-5.5)+(56bp,18bp)$); \names{1}{-5.5}{to[elbow]}
 \draw[flow] ($(2,-5.5)+(-40bp,24bp)$) to[elbow=vertical] ($(2,-5.5)+(40bp,-28bp)$); \names{2}{-5.5}{to[elbow=vertical]}
-\boxsample{3}{-5.5}{number mark}{1}
-\boxsample{4}{-5.5}{fail mark}{}
+% 枝分かれと合流は、`\connect{a}{b, c}` や `\connect{b, c}{d}` のように 1 回で結ぶ。`to[elbow]` を箱ごとに
+% 書くと、重なった部分の線が太く見える。色や破線は `\connect[async, blue-main]{a}{b, c}`、枝に添える文字は
+% `\connect{a}{b/はい, c/いいえ}`、上下に並ぶ箱は `\connect[elbow=vertical]{a}{b, c}` と書く。
+\coordinate (a) at ($(3,-5.5)+(-56bp,0)$); \coordinate (b) at ($(3,-5.5)+(56bp,18bp)$); \coordinate (c) at ($(3,-5.5)+(56bp,-18bp)$);
+\connect{a}{b, c} \node[note, anchor=base] at ($(3,-5.5)+(0,-44bp)$) {\ttfamily\textbackslash connect\{a\}\{b, c\}};
+\boxsample{4}{-5.5}{number mark}{1}
+\boxsample{5}{-5.5}{fail mark}{}
 
 % シーケンス図や工程表で時間経過・工程を表すスタイル。
 \group{-7}{時間を表すもの}

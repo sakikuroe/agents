@@ -30,8 +30,7 @@ description: >-
 \node[area=配信側, fit=(edge)(cache)(origin)] {};
 
 \draw[flow] (reader) -- (edge);
-\draw[flow] (edge) to[elbow] (cache);
-\draw[flow] (edge) to[elbow] (origin);
+\connect{edge}{cache, origin}
 \end{tikzpicture}
 \end{document}
 ```
