@@ -6,13 +6,14 @@
 # [tool.uv]
 # exclude-newer = "2026-12-18T12:00:00Z"
 # ///
-"""matplotlib のグラフプログラム (.py) を実行し、同じディレクトリーに PDF を出力するスクリプト。
+"""matplotlib のグラフプログラム (.py) を実行し、`--format` で選んだ形式のグラフを書き出すスクリプト。
 
-処理の流れは次の 3 段階で構成する。
+グラフの形式は PDF、SVG、PNG から 1 つ以上を選ぶ。処理の流れは次の 3 段階で構成する。
     1. LaTeX、フォント、matplotlib を含むコンテナを用意する (container/Containerfile)。
-    2. コンテナ内でグラフプログラムを実行し、PDF と確認用 PNG 画像を出力する (render.py)。
+    2. コンテナ内でグラフプログラムを実行し、選ばれた形式のグラフと確認用 PNG 画像を出力する (render.py)。
        見た目の既定値は style/figstyle/ が適用する。
     3. 文字の重なりやはみ出しなどの配置の乱れを検出し、該当があれば警告を出力する (layout_check.py)。
+       どの形式を選んだ場合も必ず行う。
 
 確認用画像および中間ファイルは、プログラムと同じディレクトリー内の .cache/ に保存する。.cache/ は git の
 管理対象から自動で除外される。
@@ -21,8 +22,8 @@
 `plt.subplots(num="before")` のように名前を付けた図では、番号の代わりにその名前が付く。描画時間の大半は
 LaTeX の起動に費やされるため、図が多い場合は 1 つのプログラムにまとめると早く完了する。
 
-以前に書き出したファイルは削除しない。図を減らした場合、名前を変更した場合、`--svg` を付けずに描き直した
-場合は、古い内容のファイルが残るため、不要であれば利用者が削除する。
+以前に書き出したファイルは削除しない。図を減らした場合、名前を変更した場合、前回と異なる形式を選んで
+描き直した場合は、古い内容のファイルが残るため、不要であれば利用者が削除する。
 
 実行には podman と uv を使用する。コンテナは初回の実行時に構築し、10 分程度かかる。Containerfile を変更した
 場合は次の実行時に自動で更新され、`--rebuild` を付けると最初から作り直される。
@@ -48,27 +49,30 @@ def parse_arguments() -> argparse.Namespace:
     案内を表示してプロセスを終了する。
     """
     parser = argparse.ArgumentParser(
-        description="Draw a matplotlib chart (.py) into a PDF, and make images to check it by eye.",
+        description="Draw a matplotlib chart (.py) into PDF, SVG, or PNG, and check its layout.",
         epilog=(
-            "The PDF is written next to the program. The images and intermediate files go to .cache/\n"
-            "in the same folder.\n\n"
+            "The chart is written next to the program. Images to check it with and intermediate files\n"
+            "go to .cache/ in the same folder.\n\n"
             "examples:\n"
-            "  %(prog)s path/to/chart.py\n"
-            "  %(prog)s --svg --scale 3 path/to/chart.py"
+            "  %(prog)s --format pdf path/to/chart.py\n"
+            "  %(prog)s --format svg --format png path/to/chart.py"
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("source", type=Path, help="the program that draws the chart (a .py file)")
     parser.add_argument(
-        "--svg",
-        action="store_true",
-        help="also write an SVG next to the program (text becomes shapes)",
+        "--format",
+        dest="formats",
+        action="append",
+        choices=["pdf", "svg", "png"],
+        required=True,
+        help="format of the chart; repeat it to write several (text in an SVG becomes shapes)",
     )
     parser.add_argument(
         "--scale",
         type=float,
         default=2,
-        help="scale of the images; 1 makes 1/72 inch one pixel (default: 2)",
+        help="scale of the PNG chart; 1 makes 1/72 inch one pixel (default: 2)",
     )
     parser.add_argument(
         "--rebuild",
@@ -134,18 +138,17 @@ def container_command(source_path: Path, image_id: str) -> list[str]:
     return command
 
 
-def draw(source_path: Path, image_id: str, *, svg: bool, scale: float) -> None:
+def draw(source_path: Path, image_id: str, formats: list[str], *, scale: float) -> None:
     """コンテナ内で render.py を実行し、グラフを `source_path` と同じディレクトリーへ書き出す。
 
-    render.py の標準出力と標準エラー出力は、端末へそのまま表示する。`svg` が True の場合は SVG も生成し、
-    `scale` は確認用 PNG の倍率 (1 で 1bp = 1px) を指定する。コンテナ起動または描画が失敗した場合は
-    終了する。
+    render.py の標準出力と標準エラー出力は、端末へそのまま表示する。`formats` には書き出す形式を、
+    `scale` には形式が PNG の場合の倍率 (1 で 1bp = 1px) を指定する。コンテナ起動または描画が失敗した
+    場合は終了する。
     """
     command = container_command(source_path, image_id)
     command += ["/opt/python/bin/python", str(SKILL_DIR / "scripts" / "render.py")]
     command += [str(source_path), f"--scale={scale}"]
-    if svg:
-        command.append("--svg")
+    command += [f"--format={name}" for name in formats]
 
     # 失敗の原因は podman か render.py が標準エラー出力へ表示済みのため、例外にせず同じ終了コードで終了する。
     result = subprocess.run(command, check=False)
@@ -168,7 +171,7 @@ def main() -> None:
         sys.exit(f"error: expected a .py file: {args.source}")
 
     image_id = prepare_container(rebuild=args.rebuild)
-    draw(source_path, image_id, svg=args.svg, scale=args.scale)
+    draw(source_path, image_id, args.formats, scale=args.scale)
 
 
 if __name__ == "__main__":

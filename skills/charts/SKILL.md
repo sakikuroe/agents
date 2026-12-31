@@ -13,7 +13,7 @@ description: >-
 1. グラフを見た人に伝えたい結論を、1 文で書き出します。この 1 文を基準に、載せるデータと目立たせる場所を決めます。グラフの中には書かず、図を渡す際にキャプションとして添えます。
 2. 結論を確かめるために何と何を見比べるのかを考え、最も比較しやすいグラフの種類を選びます。量の大小は棒の長さ、変化は線の傾き、2 つの量の関係は点の散らばり、ばらつきは分布の形で表します。数値が 2、3 個しかない場合や、正確な値を読み取らせたい場合は、文章や表のほうが早く伝わる旨を依頼者に伝えてください。
 3. [standard.png](./catalog/standard.png) を開いて、描きたいものに近いグラフを探します。各グラフの上に書かれた命令の名前で [standard.py](./catalog/standard.py) を検索し、書き方を確認します。色の選び方と、すべてのグラフに共通する決まりも、「色見本」と「グラフ見本」の見出しの下のコメントで確認してください。
-4. 見本の書き方に合わせてプログラムを書き、`scripts/build.py` で描画します。警告が表示された場合は、[layout_check.py](./scripts/layout_check.py) の冒頭の説明に従って直します。
+4. 見本の書き方に合わせてプログラムを書き、`scripts/build.py` で描画します。グラフの形式は `--format` で選びます。警告が表示された場合は、[layout_check.py](./scripts/layout_check.py) の冒頭の説明に従って直します。
 5. 表示された場所にある確認用の画像をすべて開き、初めて見る人の立場で、読み取れる内容を言葉にします。最初に書いた 1 文と一致すれば完成です。一致しない場合は、グラフの種類や目立たせる場所から考え直します。
 
 ## プログラムの形
@@ -51,7 +51,7 @@ ax.spines[["left", "bottom"]].set_position(("outward", 6))
 ```
 
 ```bash
-./scripts/build.py path/to/chart.py
+./scripts/build.py --format pdf path/to/chart.py
 ```
 
 - プログラムの終了時に残っている図を `build.py` がまとめて書き出すため、`savefig` と `plt.close` は呼び出しません。
@@ -62,13 +62,16 @@ ax.spines[["left", "bottom"]].set_position(("outward", 6))
 
 ## 出力されるファイル
 
-`sales-trend.py` を描画すると、同じフォルダーに次のファイルができます。
+グラフは、`--format` で選んだ形式だけが、プログラムと同じフォルダーにできます。`--format` は省略できません。複数の形式が必要な場合は、`--format pdf --format png` のように並べます。
 
-| ファイル | 内容 |
-| :-- | :-- |
-| `sales-trend.pdf` | グラフの PDF。必ずできます |
-| `sales-trend.svg` | グラフの SVG。`--svg` を付けた場合だけできます。文字は図形に変換されます |
-| `.cache/sales-trend.py/sales-trend.png` | 確認用の画像。必ずできます。大きさは `--scale` で変えられます |
+`sales-trend.py` を描画すると、次のファイルができます。
+
+| ファイル | できる条件 | 内容 |
+| :-- | :-- | :-- |
+| `sales-trend.pdf` | `--format pdf` | PDF のグラフ |
+| `sales-trend.svg` | `--format svg` | SVG のグラフ。文字は図形に変換されます |
+| `sales-trend.png` | `--format png` | PNG のグラフ。大きさは `--scale` で変えられます |
+| `.cache/sales-trend.py/sales-trend.png` | 常にできる | 「進め方」の 5 で開く確認用の画像。依頼者に渡すグラフではありません |
 
 ## 詳しい説明の場所
 
