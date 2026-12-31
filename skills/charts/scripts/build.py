@@ -108,47 +108,30 @@ def prepare_container(*, rebuild: bool) -> str:
     return result.stdout.split()[-1]
 
 
-def container_command(source_path: Path, image_id: str) -> list[str]:
-    """コンテナ内で処理を実行するための podman コマンド列の先頭部分を組み立てて返す。
+def draw(source_path: Path, image_id: str, formats: list[str], *, scale: float) -> None:
+    """コンテナ内で render.py を実行し、グラフを `source_path` と同じディレクトリーへ書き出す。
 
-    作業ディレクトリーは `source_path` の親ディレクトリーに設定する。コンテナから見えるホスト側の
-    ディレクトリーは、図を書き出すその親ディレクトリーと、読み取り専用のスキルディレクトリーのみとし、
-    外部へのネットワーク通信も無効化する。
-    実行するコマンドと引数は、戻り値のリストの末尾に連結して使用する。
+    コンテナから見えるホスト側のディレクトリーは、読み書きできる `source_path` の親ディレクトリーと、
+    読み取り専用のスキルのディレクトリーのみで、ネットワークにも接続できない。どちらもホスト側と同じパスで
+    見えるため、エラー表示のパスはホスト側と一致する。
+
+    `formats` には書き出す形式を、`scale` には形式が PNG の場合の倍率 (1 で 1bp = 1px) を指定する。
+    render.py の標準出力と標準エラー出力は、端末へそのまま表示する。コンテナ起動または描画が失敗した場合は
+    終了する。
     """
-    # ネットワークを遮断し、エラー表示のパスがホスト側と一致するよう同一パスにマウントする。
-    command = [
-        "podman",
-        "run",
-        "--rm",
-        "--init",
-        "--network=none",
-        f"--workdir={source_path.parent}",
-    ]
+    work_dir = source_path.parent
+    command = ["podman", "run", "--rm", "--init", "--network=none", f"--workdir={work_dir}"]
     # SELinux が有効な環境 (Fedora など) で、ホスト側のファイルラベルを書き換える `:z` を使わずに
     # マウント先を読み取れるよう、コンテナ側のラベル分離を無効化する。
     command.append("--security-opt=label=disable")
     # 補助モジュールを読み込んだ際に、ソースのディレクトリーへ __pycache__ が生成されないよう
     # バイトコードの書き出しを無効化し、figstyle の探索パスを PYTHONPATH に設定する。
     command += [f"--env=PYTHONPATH={SKILL_DIR / 'style'}", "--env=PYTHONDONTWRITEBYTECODE=1"]
-    # source_path.parent と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
-    for mount_dir, mode in {SKILL_DIR: "ro", source_path.parent: "rw"}.items():
+    # work_dir と SKILL_DIR が同一の場合に重複マウントを避けるため、辞書でまとめる。
+    for mount_dir, mode in {SKILL_DIR: "ro", work_dir: "rw"}.items():
         command.append(f"--volume={mount_dir}:{mount_dir}:{mode}")
-    command.append(image_id)
-    return command
-
-
-def draw(source_path: Path, image_id: str, formats: list[str], *, scale: float) -> None:
-    """コンテナ内で render.py を実行し、グラフを `source_path` と同じディレクトリーへ書き出す。
-
-    render.py の標準出力と標準エラー出力は、端末へそのまま表示する。`formats` には書き出す形式を、
-    `scale` には形式が PNG の場合の倍率 (1 で 1bp = 1px) を指定する。コンテナ起動または描画が失敗した
-    場合は終了する。
-    """
-    command = container_command(source_path, image_id)
-    command += ["/opt/python/bin/python", str(SKILL_DIR / "scripts" / "render.py")]
-    command += [str(source_path), f"--scale={scale}"]
-    command += [f"--format={name}" for name in formats]
+    command += [image_id, "/opt/python/bin/python", str(SKILL_DIR / "scripts" / "render.py")]
+    command += [str(source_path), f"--scale={scale}", *(f"--format={name}" for name in formats)]
 
     # 失敗の原因は podman か render.py が標準エラー出力へ表示済みのため、例外にせず同じ終了コードで終了する。
     result = subprocess.run(command, check=False)
