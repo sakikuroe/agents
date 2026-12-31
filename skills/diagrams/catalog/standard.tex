@@ -13,8 +13,8 @@
 %   - UML のように記法が定められている図では、ここに記す決まりよりも、その記法を優先する。
 \documentclass[tikz, border=20bp]{standalone}
 \usepackage{figstyle}
-% `\group{行}{見出し}`: 左端の箱の左縁 (-48bp) にそろえて、各セクションの見出しを配置する。
-\newcommand{\group}[2]{\node[figure title, anchor=west] at ($(0,#1)+(-48bp,48bp)$) {#2};}
+% `\group[列]{行}{見出し}`: 指定した列 (省略時は左端) の箱の左縁 (-48bp) にそろえて、各セクションの見出しを配置する。
+\newcommand{\group}[3][0]{\node[figure title, anchor=west] at ($(#1,#2)+(-48bp,48bp)$) {#3};}
 % `\names{列}{行}{スタイル名}`: 見本要素の直下 (-44bp) にスタイル名を等幅体で添える。`_` などの記号も、エスケープせずに書ける。
 \newcommand{\names}[3]{\node[note, anchor=base] at ($(#1,#2)+(0,-44bp)$) {\ttfamily\detokenize{#3}};}
 % `\boxsample{列}{行}{スタイル}{文字列}`: 指定スタイルの箱・印の見本とその名前を配置する。
@@ -132,8 +132,8 @@
 \foreach \rowPosition/\commandName in {0.5/headrow, 1/cmidrule\{2-3\}, 2/midrule, 3.5/highlightcell\{blue-light\}, 4/grouprule, 5.5/totalrow}
   \node[note, anchor=west] at ($(table.north east)!\rowPosition/6!(table.south east)+(14bp,0)$) {\ttfamily\textbackslash\commandName};
 
-% 図の中に置くソースコード。
-\group{-14.5}{コード}
+% 図の中に置くソースコード。表の右側の空きに配置する。
+\group[3]{-11.2}{コード}
 % コードの書き方:
 %   - `codeblock` の引数には、色分けに使用する言語の名前を Pygments の表記 (`python`、`bash`、`json` など) で書く。
 %     色分けしない場合は `text` と書く。コードブロックの幅は、最も長い行に合わせて自動で決まる。
@@ -147,7 +147,7 @@
 %     `\begin{lrbox}{\mycode}` と `\end{lrbox}` で囲んで保存し、`steps` の中のノードに `\usebox{\mycode}` と書く。
 %   - 文中の変数名やコマンドは、`\code{items[mid]}` のように書く。`_` などの記号もエスケープせずに書ける。
 %     ただし、`\subtext{ }` や `steps` の中では、`%` と `#` は使用できない。
-\node[anchor=north west] (code) at ($(0,-14.5)+(-48bp,28bp)$) {\begin{codeblock}[name=search.py, highlight=14, lines={12-14,20}]{python}
+\node[anchor=north west] (code) at ($(3,-11.2)+(-48bp,28bp)$) {\begin{codeblock}[name=search.py, highlight=14, lines={12-14,20}]{python}
     def find(items, target):
         # 中央の値と比べる
         mid = (low + high) // 2
@@ -158,8 +158,8 @@
 \node[note, anchor=north west] at ($(code.north east)+(14bp,-8bp)$) {\ttfamily name=search.py};
 \node[note, anchor=west] at ($(code.north east)+(14bp,-81.5bp)$) {\ttfamily highlight=14};
 \node[note, anchor=west] at ($(code.north east)+(14bp,-99bp)$) {\ttfamily lines=\{12-14,20\}};
-\node[box] at (3,-14.5) {\code{mid} の値};
-\node[note, anchor=base] at ($(3,-14.5)+(0,-44bp)$) {\ttfamily\textbackslash code\{mid\} の値};
+\node[box] at (3,-13) {\code{mid} の値};
+\node[note, anchor=base] at ($(3,-13)+(0,-44bp)$) {\ttfamily\textbackslash code\{mid\} の値};
 
 \end{tikzpicture}
 \end{document}
