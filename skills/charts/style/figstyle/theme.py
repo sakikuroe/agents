@@ -42,9 +42,9 @@ THEMES = {
             "rose": "FDE5EE F7C1D6 B33F76 A22D68",
         },
         "cycle": ("blue", "red", "amber", "green", "purple"),
-        # 青から緑を経て黄へ、中間で色が濁らないよう調整した 11 色。上の `hues` とは別に定めた値で、両端の色も
-        # `blue-deep` や `yellow` とは一致しない。
-        "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
+        # `blue-deep` から青緑を経て `yellow` へ進む 11 色。値の差が明るさの差として読み取れるよう、明度は
+        # ほぼ等間隔とする。中間は濁って見えないよう、鮮やかさを保った色を個別に定める。
+        "sequence": "1D6895 1773A8 2080AF 328EAC 429CA6 53AA9E 68B695 88C085 AEC770 D4CC5A F9CE44",
     },
     "business": {
         "grays": "F3F3F4 E4E4E6 D2D2D4 BCBEC0 A4A6A9 8A8C90 6E7074 515256 333437",
@@ -59,7 +59,7 @@ THEMES = {
         },
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "gray-600", "amber", "green", "purple"),
-        "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
+        "sequence": "1B4379 23508C 276194 2B7399 32859E 43969F 56A6A2 6BB6A3 8BC497 BBCD81 F2CF71",
     },
 }
 
