@@ -59,7 +59,8 @@ THEMES = {
         },
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "gray-600", "amber", "green", "purple"),
-        "sequence": "3161A4 3877B3 418CBE 4CA0C5 5BB2C8 6FC2C7 86CFC2 9FDABA BCE1AF DCE4A7 F8E3AD",
+        # `standard` と同じ方針で定めた 11 色。濃く落ち着いた配色に合わせ、青い端は `blue-deep` とする。
+        "sequence": "1B4379 265C8D 32759D 418CA9 53A1B0 68B5B4 81C5B3 9CD3AE BBDCA7 DCE1A4 F8E3AD",
     },
 }
 
