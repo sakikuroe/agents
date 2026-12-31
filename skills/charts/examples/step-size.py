@@ -31,7 +31,7 @@ for ax, step_size in zip(axes, (0.02, 0.15, 0.21)):
     ax.plot(
         *descend(start_point, step_size, 10),
         "o-",
-        color="gray-700",
+        color="gray-800",
         markeredgecolor="white",
         markeredgewidth=0.75,
         clip_on=False,

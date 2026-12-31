@@ -10,44 +10,60 @@ from matplotlib import colors, cycler
 # ======== 色とテーマの定義 ========
 # テーマごとの配色の定義。
 # 各キーの意味は次のとおりである。
-#   grays     gray-50 から gray-900 までの 10 段階の 16 進色コード
+#   grays     gray-100 から gray-900 までの 9 段階の 16 進色コード
 #   hues      各色相の 4 段階 (light・mid・main・deep) の 16 進色コード
 #   cycle     色指定を省略した複数系列に順番に割り当てる色名
 #   sequence  カラーマップ `sequential` が等間隔に通過する 11 色の 16 進色コード
+#
+# 灰色の明度 (OKLCH の L を 0〜100 で表した値) は、白から 3.5、4.5、5.5 と、差を 1 ずつ広げて下げる。順に 96.5、92、
+# 86.5、80、72.5、64、54.5、44、32.5 とする。重ねて使う淡い面は細かく選べ、線と文字に使う濃い側は、はっきり分かれる。
+#
+# 各色相の明度は、灰色の段か、隣り合う 2 段の中間から選ぶ。`standard` の blue・red・green・purple・rose は、次の条件を
+# 満たす最も明るい段とする。
+#   light  94.4  `gray-100` の面に重ねても、見分けられる
+#   mid    86.5  light に重ねた細い帯が見える
+#   main   54.5  面に載せた白い文字が読める (明暗比 4.5 以上)
+#   deep   49.4  light に載せた文字として読める (明暗比 4.5 以上)
+# amber と yellow は、暗くすると茶色に見えるため、main を最も鮮やかに出る段 (76.4 と 86.5) とし、黒い文字を載せる。
+# `business` は、落ち着いた印象にするため、上の 5 色の mid と main を半段、deep を 1 段暗くする。
+#
+# 鮮やかさ (OKLCH の C) は、main では画面に出せる最大の 88% (`business` は 75%) とし、0.16 (`business` は 0.12) を上限と
+# する。ほかの段は、白と黒で 0 になる正弦曲線 sin(πL/100) に比例して弱める。
 THEMES = {
     "standard": {
-        "grays": "F6F7F9 EAEEF2 D5DCE4 C3CCD6 858E9A 676A70 4F5257 373B42 2A2B2E 1C1B19",
+        "grays": "F2F3F5 E2E5E9 CED3DA B7BEC8 9EA7B3 828D9B 66717F 495461 2C3540",
         "hues": {
-            "blue": "E3F1FB 92C4E6 2374AB 1D618F",
-            "red": "FEEEED F7B7B8 CB3A3D 97292B",
-            "amber": "FFF2E5 FCCA99 F49938 8A491A",
-            "yellow": "FFF8DE FAE194 F5CD53 7C5D19",
-            "green": "E7F8F0 96DBBD 218660 146246",
-            "purple": "F4F0FD CFBDF3 7F59C1 5E3F96",
-            "rose": "FCEFF5 F4B6D3 C64086 912A62",
+            "blue": "E1EEF9 B8D7EF 2377AB 1D6895",
+            "red": "FDE6E5 FAC3BF BB3F42 AA2D33",
+            "amber": "FDE8D7 FAC79B F59A37 744615",
+            "yellow": "FEF3D5 FCE39C F9CE44 635015",
+            "green": "E2F1E9 BADCCA 25835D 1F7251",
+            "purple": "EFE9FD D8CAF9 7E55BF 7045AF",
+            "rose": "FDE5EE F7C1D6 B33F76 A22D68",
         },
         "cycle": ("blue", "red", "amber", "green", "purple"),
-        # `blue-deep` から `green-mid` を経て `yellow` へ、中間で色が濁らないよう調整した 11 色。
-        "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
+        # `blue-deep` から緑を経て `yellow` へ、明度と色相 (OKLCH の L と H) を等しい幅で進める 11 色。値の差が、
+        # どの範囲でも同じ明るさの差に見える。途中の緑だけが目立たないよう、中間の鮮やかさは抑える。
+        "sequence": "1D6895 237694 2F8492 429091 559C90 67A88D 7BB388 93BE7F B0C670 D2CC5B F9CE44",
     },
     "business": {
-        "grays": "F7F7F7 EDEEEF DADBDD C9CBCD 8B8D90 696A6B 515253 3A3B3C 2A2B2C 1B1B1B",
+        "grays": "F3F3F4 E4E4E6 D2D2D4 BCBEC0 A4A6A9 8A8C90 6E7074 515256 333437",
         "hues": {
-            "blue": "E7EDF6 7D9CC5 1A3D6C 0D2B52",
-            "red": "F8E9E7 DC938D AE2E2C 7F201F",
-            "amber": "F9EEE0 E6C08D C98E3D 71481D",
-            "yellow": "FAF3DF EDD696 DDB95E 6F571E",
-            "green": "E6F2ED 89BDA8 216650 134737",
-            "purple": "EEEBF4 B1A0CA 5B407F 422C5F",
-            "rose": "F7EAEE D99BB2 993961 702646",
+            "blue": "E4EDFA B0CBF0 3161A4 1B4379",
+            "red": "FAE7E5 EDBAB4 9A413C 742421",
+            "amber": "FAEAD6 F1CC9E E1A555 6B4C22",
+            "yellow": "FCF3DC F8E3AD F2CF71 625023",
+            "green": "E4EFEB B2D1C4 2F6F59 1F4D3D",
+            "purple": "EFE9F9 CFC0EA 6F4E9A 4F3174",
+            "rose": "F9E7EC EAB9C9 954062 6F2344",
         },
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
-        "cycle": ("blue", "blue-mid", "amber", "green", "gray-300"),
-        "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
+        "cycle": ("blue", "gray-600", "amber", "green", "purple"),
+        "sequence": "1B4379 255675 2D667A 34777F 3C8883 539783 6CA582 89B37E A9BE79 CCC873 F2CF71",
     },
 }
 
-# 現在有効なテーマの灰色 (キーは 50〜900 の 10 段階) と色相 (キーは色名、値は 4 段階のタプル)。
+# 現在有効なテーマの灰色 (キーは 100〜900 の 9 段階) と色相 (キーは色名、値は 4 段階のタプル)。
 # `from figstyle import GRAYS, HUES` で取り込んだ参照先にも変更が反映されるよう、
 # `use` は辞書オブジェクト自体を差し替えず中身のみを更新する。
 GRAYS: dict[int, str] = {}
@@ -69,8 +85,8 @@ def _color_names() -> dict[str, str]:
 
     # matplotlib 標準の色名 (`red` や `"k"` など) も figstyle の配色へ統一して上書きする。
     return named_colors | {
-        "gray": GRAYS[600],
-        "grey": GRAYS[600],
+        "gray": GRAYS[800],
+        "grey": GRAYS[800],
         "orange": named_colors["amber"],
         "black": GRAYS[900],
         "k": GRAYS[900],
@@ -96,10 +112,16 @@ def _register_colormaps(sequence: str) -> None:
     )
     colormaps = {
         "sequential": _codes(sequence),
-        # 数値は、各色を置く位置 (0〜1) である。
-        "alert": list(zip((0, 0.2, 0.45, 0.8, 1), alert_colors)),
-        # 青の濃い側 (light を除く)、中央の gray-50、赤の淡い側 (light を除く) の順に並べる。
-        "diverging": (*HUES["blue"][:light:-1], GRAYS[50], *HUES["red"][mid:]),
+        # `alert` と `diverging` の数値は、各色を置く位置 (0〜1) である。値の差と明るさの差が揃うよう、
+        # 隣り合う色の明度の差におおむね比例させる。
+        "alert": list(zip((0, 0.2, 0.4, 0.85, 1), alert_colors)),
+        # 青の濃い側 (light を除く)、中央の `gray-100`、赤の淡い側 (light を除く) の順に並べる。
+        "diverging": list(
+            zip(
+                (0, 0.08, 0.4, 0.5, 0.6, 0.92, 1),
+                (*HUES["blue"][:light:-1], GRAYS[100], *HUES["red"][mid:]),
+            )
+        ),
     }
     for cmap_name, cmap_stops in colormaps.items():
         cmap = colors.LinearSegmentedColormap.from_list(cmap_name, cmap_stops)
@@ -120,8 +142,7 @@ def use(theme: str = "standard") -> None:
     if theme not in THEMES:
         raise ValueError(f"unknown theme {theme!r} (choose from {', '.join(THEMES)})")
     settings = THEMES[theme]
-    gray_steps = (50, 100, 200, 300, 400, 500, 600, 700, 800, 900)
-    GRAYS.update(zip(gray_steps, _codes(settings["grays"])))
+    GRAYS.update(zip(range(100, 1000, 100), _codes(settings["grays"])))
     HUES.update({hue: _codes(codes) for hue, codes in settings["hues"].items()})
 
     # matplotlib 側の内部キャッシュを確実に無効化するため、update ではなく 1 件ずつ代入する。
@@ -169,10 +190,10 @@ matplotlib.rcParams.update(
         "axes.labelpad": 6,
         "xtick.labelsize": 11,
         "ytick.labelsize": 11,
-        "xtick.labelcolor": "gray-700",
-        "ytick.labelcolor": "gray-700",
-        "xtick.color": "gray-600",
-        "ytick.color": "gray-600",
+        "xtick.labelcolor": "gray-800",
+        "ytick.labelcolor": "gray-800",
+        "xtick.color": "gray-800",
+        "ytick.color": "gray-800",
         "xtick.major.width": 0.75,
         "ytick.major.width": 0.75,
         "xtick.major.size": 4,
@@ -183,12 +204,12 @@ matplotlib.rcParams.update(
         "ytick.major.pad": 4,
         "axes.spines.top": False,
         "axes.spines.right": False,
-        "axes.edgecolor": "gray-600",
+        "axes.edgecolor": "gray-800",
         "axes.linewidth": 0.75,
         "axes.grid": True,
         "axes.grid.axis": "y",
         "axes.axisbelow": True,
-        "grid.color": "gray-100",
+        "grid.color": "gray-200",
         "grid.linewidth": 0.75,
         "xaxis.labellocation": "right",
         "axes.xmargin": 0,
@@ -209,18 +230,18 @@ matplotlib.rcParams.update(
         "lines.dash_capstyle": "butt",
         "lines.dashed_pattern": (3, 3),
         "lines.scale_dashes": True,
-        "hatch.color": "gray-400",
+        "hatch.color": "gray-600",
         "errorbar.capsize": 0,
         "patch.linewidth": 0,
         "patch.facecolor": "blue-light",
         "boxplot.patchartist": True,
         "boxplot.showcaps": False,
         "boxplot.boxprops.linewidth": 0,
-        "boxplot.whiskerprops.color": "gray-400",
+        "boxplot.whiskerprops.color": "gray-600",
         "boxplot.whiskerprops.linewidth": 1,
         "boxplot.medianprops.color": "blue",
         "boxplot.medianprops.linewidth": 2,
-        "boxplot.flierprops.markerfacecolor": "gray-400",
+        "boxplot.flierprops.markerfacecolor": "gray-600",
         "boxplot.flierprops.markeredgecolor": "none",
         "boxplot.flierprops.markersize": 4,
         "legend.frameon": False,

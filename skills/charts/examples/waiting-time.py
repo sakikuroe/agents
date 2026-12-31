@@ -26,19 +26,19 @@ fig, ax = plt.subplots()
 utilization = np.linspace(0, 0.9, 200)
 note_style = {"textcoords": "offset points", "fontsize": 11}
 
-ax.plot(utilization, separate(utilization), color="gray-400")
-ax.plot(0.8, separate(0.8), "o", color="gray-400", markeredgecolor="white", markeredgewidth=0.75)
+ax.plot(utilization, separate(utilization), color="gray-600")
+ax.plot(0.8, separate(0.8), "o", color="gray-600", markeredgecolor="white", markeredgewidth=0.75)
 ax.annotate(
     f"{separate(0.8):.1f}",
     (0.8, separate(0.8)),
     (-6, 6),
     ha="right",
     va="bottom",
-    color="gray-600",
+    color="gray-800",
     **note_style,
 )
 ax.annotate(
-    "窓口ごとに並ぶ", (0.9, separate(0.9)), (10, 0), va="center", color="gray-600", **note_style
+    "窓口ごとに並ぶ", (0.9, separate(0.9)), (10, 0), va="center", color="gray-800", **note_style
 )
 
 ax.plot(utilization, single(utilization), color="blue")

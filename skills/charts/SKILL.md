@@ -29,12 +29,12 @@ name_style = {"xycoords": "axes fraction", **note_style}
 data = pd.read_csv("latency.csv")
 
 fig, ax = plt.subplots()
-ax.plot(data["users"], data["before"], color="gray-400")
+ax.plot(data["users"], data["before"], color="gray-600")
 ax.plot(data["users"], data["after"], color="blue")
 # 系列の名前は、線の右端から 10bp 離して書く。
 last = data.iloc[-1]
 ax.annotate(
-    "変更前", (last["users"], last["before"]), (10, 0), va="center", color="gray-600", **note_style
+    "変更前", (last["users"], last["before"]), (10, 0), va="center", color="gray-800", **note_style
 )
 ax.annotate(
     "変更後",

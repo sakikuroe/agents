@@ -37,13 +37,13 @@ for stage_index, (formula, transform) in enumerate(stages):
     fig, ax = plt.subplots(figsize=(3, 3.2))
     ax.set(xlim=(-2.05, 2.05), ylim=(-2.05, 2.05), aspect="equal", xticks=[], yticks=[])
     ax.spines[:].set_visible(False)
-    ax.axhline(0, color="gray-300", linewidth=0.75, zorder=0.5)
-    ax.axvline(0, color="gray-300", linewidth=0.75, zorder=0.5)
+    ax.axhline(0, color="gray-400", linewidth=0.75, zorder=0.5)
+    ax.axvline(0, color="gray-400", linewidth=0.75, zorder=0.5)
     ax.set_title(formula)
     # 2 段階目以降では変化前後の対比が分かるよう、直前の段階の輪郭を薄い灰色で残す。
     if stage_index:
-        ax.plot(*stages[stage_index - 1][1] @ unit_circle, color="gray-300")
-    ax.plot(*transform @ unit_circle, color="gray-500")
+        ax.plot(*stages[stage_index - 1][1] @ unit_circle, color="gray-400")
+    ax.plot(*transform @ unit_circle, color="gray-700")
     for hue, basis_vector in zip(("blue", "red"), vt_matrix):
         ax.annotate("", transform @ basis_vector, (0, 0), arrowprops={"color": hue, **arrow_style})
     # 2 段階目以降は色で両ベクトルを識別できるため、記号ラベルは初期段階のみに添える。
