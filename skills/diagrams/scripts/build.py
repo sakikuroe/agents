@@ -1,7 +1,7 @@
 #!/usr/bin/env -S uv run --script
 # /// script
 # requires-python = ">=3.12"
-# dependencies = ["pillow==13.0.0", "pypdfium2==5.16.0"]
+# dependencies = ["fonttools==4.69.1", "pikepdf==10.18.5", "pillow==13.0.0", "pypdfium2==5.16.0"]
 #
 # [tool.uv]
 # exclude-newer = "2026-12-22T00:00:00Z"
@@ -29,13 +29,16 @@
 """
 
 import argparse
+import io
 import re
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+import pikepdf
 import pypdfium2 as pdfium
+from fontTools.ttLib import TTFont
 
 # 利用者の環境でスキルの scripts/ 配下に __pycache__ を残さないよう、
 # 同ディレクトリーの補助モジュールを読み込む前にバイトコード書き出しを無効化する。
@@ -221,7 +224,29 @@ def write_figures(
 
     if "pdf" in formats:
         figure_paths.append(source_path.with_suffix(".pdf"))
-        shutil.copyfile(pdf_path, figure_paths[-1])
+        # LuaLaTeX は、1 書体あたり約 60 KB の文字コード対応表 (cmap) もフォントとともに PDF へ埋め込む。
+        # CID フォントの表示や検索には使われない表であるため、フォント名の表 (name) とともに取り除く。
+        # 貼り込んだ PDF に含まれうる CID 以外のフォントは、表示に cmap を必要とするため変更しない。
+        with pikepdf.open(pdf_path) as document:
+            cid_fonts = [
+                item
+                for item in document.objects
+                if isinstance(item, pikepdf.Dictionary) and item.get("/Subtype") == "/CIDFontType2"
+            ]
+            for cid_font in cid_fonts:
+                # 貼り込んだ PDF では、フォントが埋め込まれていない場合がある。
+                font_file = cid_font.FontDescriptor.get("/FontFile2")
+                if font_file is None:
+                    continue
+                font = TTFont(io.BytesIO(font_file.read_bytes()), recalcBBoxes=False)
+                for tag in ("cmap", "name"):
+                    if tag in font:
+                        del font[tag]
+                font_data = io.BytesIO()
+                font.save(font_data)
+                font_file.write(font_data.getvalue())
+                font_file.Length1 = len(font_data.getvalue())
+            document.save(figure_paths[-1])
 
     if "svg" in formats:
         svg_paths = [source_path.with_name(f"{name}.svg") for name in page_names]
