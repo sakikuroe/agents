@@ -296,7 +296,7 @@
 % `flow` は両端を箱から 8bp 離して描画し、添え文字は進行方向の左側 (右向きなら上側) へ自動配置する。
 % 反対側へ配置したい場合は `node[swap]` を指定する。
 \tikzset{
-  fig line/.style={/utils/exec=\let\fig@lined\relax, line cap=round, line join=round, rounded corners=5bp,
+  fig line/.style={/utils/exec=\let\fig@lined\relax, line cap=round, line join=round,
     fig color/.style n args={3}{draw=##1, every node/.append style={text=##3}}},
   flow label/.style={note, auto, outer xsep=9bp, outer ysep=6bp},
   flow/.style={fig line, draw=gray-700, line width=1.25bp, shorten <=8bp, shorten >=8bp,
@@ -315,7 +315,7 @@
   % シーケンス図の縦線上に重ね、処理が活性状態にある期間を示す太帯。
   activation/.style={fig line, draw=blue-mid, line width=6bp},
   callout/.style={guide, draw=gray-700, -{Circle[length=6bp, width=6bp, sep=-3bp]}},
-  brace/.style={guide, draw=gray-600, sharp corners, decorate,
+  brace/.style={guide, draw=gray-600, decorate,
     shorten <=0bp, decoration={brace, amplitude=5bp, raise=4bp}, every node/.append style={outer sep=14bp}},
   fig elbow label/.style={every node/.append style={pos=0.25}},
   % `to[elbow]`: 水平に出て中点で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
@@ -493,7 +493,7 @@
   \tikzset{
     fig corner/.style={sharp corners},
     fig card/.style={draw=gray-300, line width=0.6bp},
-    fig line/.append style={line cap=butt, line join=miter, sharp corners},
+    fig line/.append style={line cap=butt, line join=miter},
     flow/.append style={-{Triangle[length=8bp, width=6.5bp]}},
     milestone/.append style={sharp corners}}}
 
