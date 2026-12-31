@@ -68,8 +68,8 @@ RUN mkdir /tmp/warm && cd /tmp/warm \
   && lualatex -interaction=nonstopmode -halt-on-error warm.tex \
   && rm -rf /tmp/warm
 
-# PDF を SVG へ変換するための pdftocairo (Poppler) を導入する。
-# GPL ライセンスのためライブラリーとして組み込まず、独立した外部コマンドとして呼び出す。
+# PDF を SVG へ変換する pdftocairo (Poppler) と、ソースコードを色分けする minted が使用する Python を導入する。
+# Poppler は GPL ライセンスのためライブラリーとして組み込まず、独立した外部コマンドとして呼び出す。
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends poppler-utils \
+  && apt-get install -y --no-install-recommends poppler-utils python3 \
   && rm -rf /var/lib/apt/lists/*

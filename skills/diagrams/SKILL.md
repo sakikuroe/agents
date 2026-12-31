@@ -66,7 +66,7 @@ description: >-
 
 | 知りたいこと | 参照先 |
 | :-- | :-- |
-| 箱、線、領域、色、文字、表の使い分けと、すべての図に共通する決まり | [standard.tex](./catalog/standard.tex) のコメント |
+| 箱、線、領域、色、文字、表、コードの使い分けと、すべての図に共通する決まり | [standard.tex](./catalog/standard.tex) のコメント |
 | 濃紺と灰色のテーマ `business` への切り替えと、適した資料 | [business.tex](./catalog/business.tex) の冒頭 |
 | 2 ページ以上ある図のファイル名と、コンテナの準備 | [build.py](./scripts/build.py) の冒頭 |
 | LaTeX のパッケージの追加方法 | [Containerfile](./container/Containerfile) の `tlmgr install` の上 |
