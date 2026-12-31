@@ -369,6 +369,93 @@
 \NewTblrTableCommand\totalrow{\SetRow{font=\figsize{13}\bfseries, fg=gray-900}\SetHline[1]{-}{0.75bp, gray-400}}
 \NewTblrTableCommand\highlightcell[1]{\SetCell{bg=#1, font=\figsize{13}\bfseries, fg=gray-900}}
 
+%% ======== コード ========
+% 行数と幅を枠の計算に使うため、色分けは後回しにせずその場で行わせる (immediate)。
+% minted とその中で読み込まれる lineno は、使わない情報を .aux へ毎回書き込み、コードのない図でも LaTeX が 2 回
+% 実行される原因になるため、色分け結果の再利用 (cache) と lineno の書き込みを止める。
+\RequirePackage[highlightmode=immediate, cache=false]{minted}
+\RemoveFromHook{build/column/after}[lineno]
+% 色分けに使う Pygments の分類名と色の対応。ここにない分類は本文色のまま表示する。
+\newcommand{\fig@tokencolor}[2]{\@for\fig@do:=#1\do{\@namedef{fig@token@\fig@do}{#2}}}
+\fig@tokencolor{k,ow,nt}{purple-main}
+\fig@tokencolor{nf,nc,nd,ne}{blue-main}
+\fig@tokencolor{m,kc,nb,nv}{amber-deep}
+\fig@tokencolor{s,gi}{green-main}
+\fig@tokencolor{gd}{red-main}
+\fig@tokencolor{c}{gray-700}
+% minted は 1 つの語に大分類から小分類の順で分類名を適用するため、色のある最後の分類が有効になる。
+\newcommand{\fig@tokencolors}{\def\PYG@tok##1{\ifcsname fig@token@##1\endcsname
+  \edef\PYG@tc####1{\noexpand\textcolor{\csname fig@token@##1\endcsname}{####1}}\fi}}
+% `\fig@eachline{行の指定}{処理}`: `12-15,30` のような指定を 1 行ずつに展開し、番号を `\fig@line` に入れて処理を繰り返す。
+\newcount\fig@line
+\newcount\fig@coderow
+\def\fig@linerange#1-#2-#3\@nil{\fig@line=#1\relax \edef\fig@lastline{\if\relax#2\relax#1\else#2\fi}}
+\newcommand{\fig@eachline}[2]{\@for\fig@do:=#1\do{\expandafter\fig@linerange\fig@do--\@nil
+  \loop #2\ifnum\fig@line<\fig@lastline\relax \advance\fig@line\@ne \repeat}}
+% `\begin{codeblock}[設定]{言語} ... \end{codeblock}`: ノード内に配置するコードブロック。幅は最も長い行から自動決定される。
+% 設定は `name=ファイル名`、`highlight={5-6,8}` (背景を塗る行)、`lines={12-15,30}` (抜粋した行の元の番号)、
+% `nonumbers` (行番号の非表示)。
+\newsavebox{\fig@codebox}
+\newlength{\fig@codewidth}
+\pgfqkeys{/fig/codeblock}{name/.store in=\fig@codename, highlight/.store in=\fig@codehighlight,
+  lines/.store in=\fig@codelines, nonumbers/.code={\def\fig@codegutter{0}}}
+\NewDocumentEnvironment{codeblock}{O{} m}{%
+  \let\fig@codename\@empty \let\fig@codehighlight\@empty
+  % `lines` を省略した場合は 1 から始まる連番、`\fig@codegutter` は行番号の列の幅 (bp) とする。
+  \def\fig@codelines{1-\arabic{FancyVerbLine}}\def\fig@codegutter{34}%
+  \pgfqkeys{/fig/codeblock}{#1}\edef\fig@codelanguage{\IfBlankTF{#2}{text}{#2}}%
+  % 枠と行番号の位置をコードの寸法から計算するため、色分けしたコードのみを先に箱へ組む。
+  \normalfont\color{gray-900}\VerbatimEnvironment\RecustomVerbatimEnvironment{Verbatim}{BVerbatim}{}%
+  \begin{lrbox}{\fig@codebox}%
+  \begin{minted}[autogobble, tabsize=4, fontsize=\fontsize{12bp}{17.5bp}\selectfont, formatcom=\fig@tokencolors]{\fig@codelanguage}}{%
+  \end{minted}\end{lrbox}\fig@codeframe{#2}}
+% `\fig@codeframe{言語}`: `\fig@codebox` のコードに、枠・見出し・行番号・強調を加えて描く。
+% r 行目のベースラインを y = -17.5r とし、文字の上下の余白が等しくなる 13.25bp 上から 4.25bp 下までをその行の範囲とする。
+\newcommand{\fig@codeframe}[1]{%
+  % 図の外で `lrbox` に保存できるよう、standalone がこの枠を独立した 1 ページの図とみなすのを防ぐ。
+  \ifdefined\sa@internal \advance\sa@internal\@ne \fi
+  \settowidth{\fig@codewidth}{\figsize{10.5}\ttfamily\detokenize\expandafter{\fig@codename}\hskip24bp#1}%
+  \pgfmathsetlength{\fig@codewidth}{max(\fig@codewidth, \fig@codegutter bp+\wd\fig@codebox)+27bp}%
+  % 外側のノードに指定された大きさや余白は、中のノードにも引き継がれるため、ここで打ち消す。
+  \begin{tikzpicture}[x=1bp, y=1bp, baseline=(current bounding box.center), line width=0.75bp,
+      minimum size=0bp, inner sep=0bp,
+      fig code note/.style={size=##1, text=gray-700, execute at begin node=\ttfamily}]
+    % 行番号を描きながら、番号から行の位置を引けるよう記録する。番号が飛ぶ所には、省略を示す 1 行が入る。
+    \fig@coderow\z@
+    \fig@eachline{\fig@codelines}{%
+      \ifnum\fig@coderow>\z@ \ifcsname fig@row@\the\numexpr\fig@line-1\endcsname\else
+        \advance\fig@coderow\@ne \fig@codenumber{$\vdots$}\fi\fi
+      \advance\fig@coderow\@ne \fig@codenumber{\the\fig@line}%
+      \expandafter\edef\csname fig@row@\the\fig@line\endcsname{\the\fig@coderow}}%
+    \ifnum\fig@coderow=\c@FancyVerbLine\else
+      \PackageError{figstyle}{codeblock: lines=\fig@codelines\space makes \the\fig@coderow\space rows, but the code has
+        \arabic{FancyVerbLine}}{Each gap between the numbers also takes one row of the code}\fi
+    \fig@eachline{\fig@codehighlight}{%
+      \ifcsname fig@row@\the\fig@line\endcsname
+        \fill[blue-light] (\fig@codegutter, {13.25-17.5*\@nameuse{fig@row@\the\fig@line}}) rectangle ++(\fig@codewidth-\fig@codegutter bp, -17.5);
+      \else
+        \PackageError{figstyle}{codeblock: line \the\fig@line\space in highlight is not in the code}{}\fi}%
+    \node[anchor=base west] at (\fig@codegutter+13.5, -17.5*\c@FancyVerbLine) {\usebox{\fig@codebox}};
+    \ifnum\fig@codegutter>\z@ \draw[gray-300] (\fig@codegutter, -4.25) -- (\fig@codegutter, -4.25-17.5*\c@FancyVerbLine);\fi
+    % ファイル名も言語も指定しない場合は、見出しを省く。
+    \draw[gray-400] (0, -15-17.5*\c@FancyVerbLine) -- ++(\fig@codewidth, 0);
+    \if\relax\detokenize\expandafter{\fig@codename#1}\relax
+      \draw[gray-400] (0, 6.5) -- ++(\fig@codewidth, 0);
+    \else
+      \draw[gray-300] (0, 6.5) -- ++(\fig@codewidth, 0);
+      \draw[gray-400] (0, 32.5) -- ++(\fig@codewidth, 0);
+      \node[fig code note=10.5, anchor=base west] at (13.5, 16) {\detokenize\expandafter{\fig@codename}};
+      \node[fig code note=9.5, anchor=base east] at (\fig@codewidth-13.5bp, 16) {#1};
+    \fi
+  \end{tikzpicture}}
+\newcommand{\fig@codenumber}[1]{\ifnum\fig@codegutter>\z@
+  \node[fig code note=9.5, anchor=base east] at (27, -17.5*\fig@coderow) {#1};\fi}
+% `\code{文字列}`: 文中のコード。文字と同じ色を薄く透かした面を敷き、面の色によらず周囲と区別する。
+\newcommand{\fig@codetext}[1]{\sbox\fig@codebox{\kern0.4em#1\kern0.4em}%
+  \rlap{\tikz[overlay, baseline=0pt]\fill[., fig corner, opacity=0.08] (0,-0.3em) rectangle (\wd\fig@codebox,0.95em);}%
+  \usebox{\fig@codebox}}
+\DeclareRobustCommand{\code}{\Verb[formatcom=\fontsize{\fpeval{0.95*\f@size}}{\f@baselineskip}\selectfont\let\FancyVerbFormatInline\fig@codetext]}
+
 %% ======== 段階的に進む図 ========
 \providecommand{\step}{1}
 \newcounter{fig@steps}
