@@ -42,9 +42,9 @@ THEMES = {
             "rose": "FDE5EE F7C1D6 B33F76 A22D68",
         },
         "cycle": ("blue", "red", "amber", "green", "purple"),
-        # 青から緑を経て黄へ、中間で色が濁らないよう調整した 11 色。上の `hues` とは別に定めた値で、両端の色も
-        # `blue-deep` や `yellow` とは一致しない。
-        "sequence": "1D618F 2370A3 3583AF 4E99B4 66AFB8 7EC5BB 95D7B9 AADBA7 C2D98E DBD472 F5CD53",
+        # `blue-main` から青緑と黄緑を経て `yellow-mid` へ進む 11 色。値の大小を明るさの順で読み取れるよう、
+        # 明度を単調に上げる。中間は濁って見えないよう、明度を等間隔よりも高くする。
+        "sequence": "2377AB 2F8AB5 3E9CBC 4FADC0 63BCC1 79C9BE 90D4B7 A9DDAE C4E3A2 E1E49A FCE39C",
     },
     "business": {
         "grays": "F3F3F4 E4E4E6 D2D2D4 BCBEC0 A4A6A9 8A8C90 6E7074 515256 333437",
@@ -59,7 +59,8 @@ THEMES = {
         },
         # 赤は悪化や警戒を示す特別な用途に温存するため、自動系列配色には含めない。
         "cycle": ("blue", "gray-600", "amber", "green", "purple"),
-        "sequence": "0D2B52 193C6A 234F76 2E6380 3B778A 508C93 669F9C 7DB2A4 9BC4A4 C2D09C EDD696",
+        # `standard` と同じ方針で定めた 11 色。濃く落ち着いた配色に合わせ、青い端は `blue-deep` とする。
+        "sequence": "1B4379 265C8D 32759D 418CA9 53A1B0 68B5B4 81C5B3 9CD3AE BBDCA7 DCE1A4 F8E3AD",
     },
 }
 
