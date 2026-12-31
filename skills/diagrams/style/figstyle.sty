@@ -106,7 +106,7 @@
 %   - mid (86.5): light に重ねた細い帯が見える。
 %   - main (54.5): 面に載せた白い文字が読める (明暗比 4.5 以上)。
 %   - deep (49.4): light に載せた文字として読める (明暗比 4.5 以上)。
-% amber と yellow は、暗くすると茶色に見えるため、main を明るい段とし、黒い文字を載せる。
+% amber と yellow は、暗くすると茶色に見えるため、main を最も鮮やかに出る段 (76.4 と 86.5) とし、黒い文字を載せる。
 % `business` は、落ち着いた印象にするため、上の 5 色の mid と main を半段、deep を 1 段暗くする。
 % 鮮やかさ (OKLCH の C) は、main では画面に出せる最大の 88% (`business` は 75%) とし、0.16 (`business` は 0.12) を上限とする。
 % ほかの段は、白と黒で 0 になる正弦曲線 sin(πL/100) に比例して弱める。
@@ -120,7 +120,7 @@
 \newcommand{\fig@hue}[4]{\edef\fig@value{\fig@pick{#2}{#3}}\expandafter\fig@steps\fig@value;{#1}{#4}}
 \fig@hue{blue}  {E1EEF9,B8D7EF,2377AB,1D6895}{E4EDFA,B0CBF0,3161A4,1B4379}{white}
 \fig@hue{red}   {FDE6E5,FAC3BF,BB3F42,AA2D33}{FAE7E5,EDBAB4,9A413C,742421}{white}
-\fig@hue{amber} {FDE8D7,FBD4B1,F9BA80,744615}{FAEAD6,F6D6AF,F2BE7C,6B4C22}{gray-900}
+\fig@hue{amber} {FDE8D7,FAC79B,F59A37,744615}{FAEAD6,F1CC9E,E1A555,6B4C22}{gray-900}
 \fig@hue{yellow}{FEF3D5,FCE39C,F9CE44,635015}{FCF3DC,F8E3AD,F2CF71,625023}{gray-900}
 \fig@hue{green} {E2F1E9,BADCCA,25835D,1F7251}{E4EFEB,B2D1C4,2F6F59,1F4D3D}{white}
 \fig@hue{purple}{EFE9FD,D8CAF9,7E55BF,7045AF}{EFE9F9,CFC0EA,6F4E9A,4F3174}{white}
