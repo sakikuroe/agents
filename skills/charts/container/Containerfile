@@ -82,7 +82,7 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/* \
   && python3 -m venv /opt/python \
   && /opt/python/bin/pip install --no-cache-dir \
-    matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pillow==13.0.0 pypdfium2==5.16.0 \
-    contourpy==1.4.0 cycler==0.12.1 fonttools==4.69.1 kiwisolver==1.5.1 packaging==26.4 \
+    fonttools==4.69.1 matplotlib==3.11.2 numpy==2.5.5 pandas==3.1.2 pikepdf==10.18.5 pillow==13.0.0 pypdfium2==5.16.0 \
+    contourpy==1.4.0 cycler==0.12.1 kiwisolver==1.5.1 lxml==6.2.1 packaging==26.4 \
     pyparsing==3.3.4 python-dateutil==4.0.0 tzdata==2026.6 \
   && /opt/python/bin/python -c 'import matplotlib.pyplot'
