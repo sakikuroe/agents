@@ -319,13 +319,16 @@
     shorten <=0bp, decoration={brace, amplitude=5bp, raise=4bp}, every node/.append style={outer sep=14bp}},
   % `to[elbow]`: 水平に出て途中で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
   % 添え文字は、折れた後の線の脇 (`pos=0.25`) に置く。
+  % `elbow pos`: 折れる位置。始点側の辺を 0、終点側の辺を 1 とする。線どうしが重なる場合や、終点側に添え文字や
+  % `fail` の × 印を置く幅が足りない場合に、`elbow pos=0.3` のようにずらす。
+  elbow pos/.store in=\fig@bend, elbow pos=0.5,
   elbow/.is choice, elbow/.default=horizontal,
   elbow/horizontal/.style={fig elbow={x}{east}{west}{-|}{|-}},
   elbow/vertical/.style={fig elbow={y}{north}{south}{|-}{-|}},
   fig elbow/.style n args={5}{/utils/exec=\def\fig@axis{{#1}{#2}{#3}{#5}},
     to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{#1}{#2}{#3}%
       \tikzset{every node/.append style={pos=0.25}}}
-      (\fig@out) #4 ($(\fig@out)!0.5!(\fig@in)$) #5 (\fig@in) \tikztonodes}},
+      (\fig@out) #4 ($(\fig@out)!\fig@bend!(\fig@in)$) #5 (\fig@in) \tikztonodes}},
 }
 
 % `\connect[スタイル]{始点, ...}{終点, ...}`: すべての始点とすべての終点を、1 本の幹を共有する `flow` で結ぶ。
@@ -340,7 +343,7 @@
   \fig@bounds{fig-from}{#5}{#2}{#3}%
   \fig@bounds{fig-to}{#6}{#2}{#3}%
   \fig@sides{fig-from}{fig-to}{#1}{#2}{#3}%
-  \coordinate (fig-middle) at ($(\fig@out)!0.5!(\fig@in)$);
+  \coordinate (fig-middle) at ($(\fig@out)!\fig@bend!(\fig@in)$);
   \path[local bounding box=fig-trunk]
     (fig-middle #4 fig-from.south west) (fig-middle #4 fig-from.north east)
     (fig-middle #4 fig-to.south west) (fig-middle #4 fig-to.north east);

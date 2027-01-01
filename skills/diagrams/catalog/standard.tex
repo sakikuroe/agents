@@ -88,6 +88,8 @@
 % 枝分かれと合流は、`\connect{a}{b, c}` や `\connect{b, c}{d}` のように 1 回で結ぶ。`to[elbow]` を箱ごとに
 % 書くと、重なった部分の線が太く見える。色や破線は `\connect[async, blue-main]{a}{b, c}`、枝に添える文字は
 % `\connect{a}{b/はい, c/いいえ}`、上下に並ぶ箱は `\connect[elbow=vertical]{a}{b, c}` と書く。
+% 別の枝分かれの線と重なる場合や、矢印の側に文字や `fail` の × 印を置く幅が足りない場合は、
+% `\connect[elbow pos=0.3]{a}{b, c}` のように折れる位置をずらす (標準は中央の 0.5)。
 \coordinate (a) at ($(3,-5.5)+(-56bp,0)$); \coordinate (b) at ($(3,-5.5)+(56bp,18bp)$); \coordinate (c) at ($(3,-5.5)+(56bp,-18bp)$);
 \connect{a}{b, c} \node[note, anchor=base] at ($(3,-5.5)+(0,-44bp)$) {\ttfamily\textbackslash connect\{a\}\{b, c\}};
 \boxsample{4}{-5.5}{number mark}{1}
