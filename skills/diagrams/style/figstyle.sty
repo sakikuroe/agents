@@ -317,39 +317,52 @@
   callout/.style={guide, draw=gray-700, -{Circle[length=6bp, width=6bp, sep=-3bp]}},
   brace/.style={guide, draw=gray-600, decorate,
     shorten <=0bp, decoration={brace, amplitude=5bp, raise=4bp}, every node/.append style={outer sep=14bp}},
-  % `to[elbow]`: 水平に出て中点で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
-  % 添え文字は、中点で折れた後の線の脇 (`pos=0.25`) に置く。
+  % `to[elbow]`: 水平に出て途中で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
+  % 添え文字は、折れた後の線の脇 (`pos=0.25`) に置く。
   elbow/.is choice, elbow/.default=horizontal,
   elbow/horizontal/.style={fig elbow={x}{east}{west}{-|}{|-}},
   elbow/vertical/.style={fig elbow={y}{north}{south}{|-}{-|}},
   fig elbow/.style n args={5}{/utils/exec=\def\fig@axis{{#1}{#2}{#3}{#5}},
-    to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{#1}{#2}{#3}}
-      (\fig@out) #4 ($(\fig@out)!0.5!(\fig@in)$) #5 (\fig@in) \tikztonodes},
-    every node/.append style={pos=0.25}},
+    to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{#1}{#2}{#3}%
+      \tikzset{every node/.append style={pos=0.25}}}
+      (\fig@out) #4 ($(\fig@out)!0.5!(\fig@in)$) #5 (\fig@in) \tikztonodes}},
 }
 
 % `\connect[スタイル]{始点, ...}{終点, ...}`: すべての始点とすべての終点を、1 本の幹を共有する `flow` で結ぶ。
 % 線を重ねて描くと、縁のぼかしが濃くなって太く見えるため、共有する部分は 1 回だけ描く。
 % `箱の名前/文字` と書くと、その箱につながる線に文字を添える。`[elbow=vertical]` は上下に並ぶ箱を結ぶ。
-\newcommand{\connect}[3][]{%
+\NewDocumentCommand{\connect}{O{} >{\TrimSpaces}m >{\TrimSpaces}m}{%
   \begin{scope}[flow, elbow, #1]\expandafter\fig@connect\fig@axis{#2}{#3}\end{scope}}
 % `\fig@connect{x または y}{正方向の辺}{負方向の辺}{幹への垂線}{始点, ...}{終点, ...}`
+% 矢じりは箱の側だけに付ける。`fail` の × 印 (`postaction`) はスコープからパスへ引き継がれないため、終点側の線に渡す。
 \newcommand{\fig@connect}[6]{%
-  \path[local bounding box=fig-from] foreach \fig@name/\fig@text in {#5} {(\fig@name.#2) (\fig@name.#3)};
-  \path[local bounding box=fig-to] foreach \fig@name/\fig@text in {#6} {(\fig@name.#2) (\fig@name.#3)};
+  \let\fig@marks\tikz@postactions
+  \fig@bounds{fig-from}{#5}{#2}{#3}%
+  \fig@bounds{fig-to}{#6}{#2}{#3}%
   \fig@sides{fig-from}{fig-to}{#1}{#2}{#3}%
-  \path[local bounding box=fig-middle] ($(\fig@out)!0.5!(\fig@in)$);
-  \path[local bounding box=fig-trunk] foreach \fig@name/\fig@text in {#5, #6} {(fig-middle #4 \fig@name)};
+  \coordinate (fig-middle) at ($(\fig@out)!0.5!(\fig@in)$);
+  \path[local bounding box=fig-trunk]
+    (fig-middle #4 fig-from.south west) (fig-middle #4 fig-from.north east)
+    (fig-middle #4 fig-to.south west) (fig-middle #4 fig-to.north east);
   \draw[-, line cap=rect, shorten <=0bp, shorten >=0bp] (fig-trunk.south west) -- (fig-trunk.north east);
   \foreach \fig@end in {#5} {
-    \expandafter\fig@splitend\fig@end//\@nil
+    \fig@splitend
     \fig@sides{\fig@name}{fig-to}{#1}{#2}{#3}%
-    \draw[-, shorten >=0bp] (\fig@out) -- node[midway] {\fig@text} (fig-middle #4 \fig@name);}
+    \draw[/utils/exec=\pgfsetarrowsend{}, shorten >=0bp]
+      (\fig@out) -- node[midway] {\fig@text} (fig-middle #4 \fig@out);}
   \foreach \fig@end in {#6} {
-    \expandafter\fig@splitend\fig@end//\@nil
+    \fig@splitend
     \fig@sides{fig-from}{\fig@name}{#1}{#2}{#3}%
-    \draw[shorten <=0bp] (fig-middle #4 \fig@name) -- node[midway] {\fig@text} (\fig@in);}}
-\def\fig@splitend#1/#2/#3\@nil{\def\fig@name{#1}\def\fig@text{#2}}
+    \draw[/utils/exec=\pgfsetarrowsstart{}\let\tikz@postactions\fig@marks, shorten <=0bp]
+      (fig-middle #4 \fig@in) -- node[midway] {\fig@text} (\fig@in);}}
+% `\fig@bounds{名前}{箱, ...}{正方向の辺}{負方向の辺}`: すべての箱の、指定した 2 辺を囲む範囲に名前を付ける。
+\newcommand{\fig@bounds}[4]{%
+  \path[local bounding box=#1] foreach \fig@end in {#2} {
+    \pgfextra{\fig@splitend \fig@side{\fig@name}{#3}\fig@out \fig@side{\fig@name}{#4}\fig@in}
+    (\fig@out) (\fig@in)};}
+% `\fig@end` の `箱の名前/文字` を `\fig@name` と `\fig@text` に分ける。
+\newcommand{\fig@splitend}{\expandafter\fig@@splitend\fig@end//\@nil}
+\def\fig@@splitend#1/#2/#3\@nil{\def\fig@name{#1}\def\fig@text{#2}}
 
 %% ======== 凡例 ========
 % `\figlegend{スタイル/説明, ...}`: 図の左下 24bp 下に凡例を横並びで配置する。
