@@ -300,7 +300,7 @@
     fig color/.style n args={3}{draw=##1, every node/.append style={text=##3}}},
   flow label/.style={note, auto, outer xsep=9bp, outer ysep=6bp},
   flow/.style={fig line, draw=gray-700, line width=1.25bp, shorten <=8bp, shorten >=8bp,
-    -{Straight Barb[length=8bp, width=9bp, round]},
+    >={Straight Barb[length=8bp, width=9bp, round]}, ->,
     every node/.append style={flow label}},
   % `async`: 応答を待たない非同期の流れ。`fail`: 失敗の流れ (赤破線 + 位置 0.45 に × 印)。
   async/.style={dash pattern=on 5bp off 5bp},
@@ -317,15 +317,55 @@
   callout/.style={guide, draw=gray-700, -{Circle[length=6bp, width=6bp, sep=-3bp]}},
   brace/.style={guide, draw=gray-600, decorate,
     shorten <=0bp, decoration={brace, amplitude=5bp, raise=4bp}, every node/.append style={outer sep=14bp}},
-  fig elbow label/.style={every node/.append style={pos=0.25}},
-  % `to[elbow]`: 水平に出て中点で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
-  % 添え文字は、中点で折れた後の線の脇 (`pos=0.25`) に置く。
+  % `to[elbow]`: 水平に出て途中で垂直に折れ水平に入る直角経路。`to[elbow=vertical]` は垂直に出入りする。
+  % 添え文字は、折れた後の線の脇 (`pos=0.25`) に置く。
+  % `elbow pos`: 折れる位置。始点側の辺を 0、終点側の辺を 1 とする。線どうしが重なる場合や、終点側に添え文字や
+  % `fail` の × 印を置く幅が足りない場合に、`elbow pos=0.3` のようにずらす。
+  elbow pos/.store in=\fig@bend, elbow pos=0.5,
   elbow/.is choice, elbow/.default=horizontal,
-  elbow/horizontal/.style={to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{x}{east}{west}}
-    (\fig@out) -| ($(\fig@out)!0.5!(\fig@in)$) |- (\fig@in) \tikztonodes}, fig elbow label},
-  elbow/vertical/.style={to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{y}{north}{south}}
-    (\fig@out) |- ($(\fig@out)!0.5!(\fig@in)$) -| (\fig@in) \tikztonodes}, fig elbow label},
+  elbow/horizontal/.style={fig elbow={x}{east}{west}{-|}{|-}},
+  elbow/vertical/.style={fig elbow={y}{north}{south}{|-}{-|}},
+  fig elbow/.style n args={5}{/utils/exec=\def\fig@axis{{#1}{#2}{#3}{#5}},
+    to path={\pgfextra{\fig@sides{\tikztostart}{\tikztotarget}{#1}{#2}{#3}%
+      \tikzset{every node/.append style={pos=0.25}}}
+      (\fig@out) #4 ($(\fig@out)!\fig@bend!(\fig@in)$) #5 (\fig@in) \tikztonodes}},
 }
+
+% `\connect[スタイル]{始点, ...}{終点, ...}`: すべての始点とすべての終点を、1 本の幹を共有する `flow` で結ぶ。
+% 線を重ねて描くと、縁のぼかしが濃くなって太く見えるため、共有する部分は 1 回だけ描く。
+% `箱の名前/文字` と書くと、その箱につながる線に文字を添える。`[elbow=vertical]` は上下に並ぶ箱を結ぶ。
+\NewDocumentCommand{\connect}{O{} >{\TrimSpaces}m >{\TrimSpaces}m}{%
+  \begin{scope}[flow, elbow, #1]\expandafter\fig@connect\fig@axis{#2}{#3}\end{scope}}
+% `\fig@connect{x または y}{正方向の辺}{負方向の辺}{幹への垂線}{始点, ...}{終点, ...}`
+% 矢じりは箱の側だけに付ける。`fail` の × 印 (`postaction`) はスコープからパスへ引き継がれないため、終点側の線に渡す。
+\newcommand{\fig@connect}[6]{%
+  \let\fig@marks\tikz@postactions
+  \fig@bounds{fig-from}{#5}{#2}{#3}%
+  \fig@bounds{fig-to}{#6}{#2}{#3}%
+  \fig@sides{fig-from}{fig-to}{#1}{#2}{#3}%
+  \coordinate (fig-middle) at ($(\fig@out)!\fig@bend!(\fig@in)$);
+  \path[local bounding box=fig-trunk]
+    (fig-middle #4 fig-from.south west) (fig-middle #4 fig-from.north east)
+    (fig-middle #4 fig-to.south west) (fig-middle #4 fig-to.north east);
+  \draw[-, line cap=rect, shorten <=0bp, shorten >=0bp] (fig-trunk.south west) -- (fig-trunk.north east);
+  \foreach \fig@end in {#5} {
+    \fig@splitend
+    \fig@sides{\fig@name}{fig-to}{#1}{#2}{#3}%
+    \draw[/utils/exec=\pgfsetarrowsend{}, shorten >=0bp]
+      (\fig@out) -- node[midway] {\fig@text} (fig-middle #4 \fig@out);}
+  \foreach \fig@end in {#6} {
+    \fig@splitend
+    \fig@sides{fig-from}{\fig@name}{#1}{#2}{#3}%
+    \draw[/utils/exec=\pgfsetarrowsstart{}\let\tikz@postactions\fig@marks, shorten <=0bp]
+      (fig-middle #4 \fig@in) -- node[midway] {\fig@text} (\fig@in);}}
+% `\fig@bounds{名前}{箱, ...}{正方向の辺}{負方向の辺}`: すべての箱の、指定した 2 辺を囲む範囲に名前を付ける。
+\newcommand{\fig@bounds}[4]{%
+  \path[local bounding box=#1] foreach \fig@end in {#2} {
+    \pgfextra{\fig@splitend \fig@side{\fig@name}{#3}\fig@out \fig@side{\fig@name}{#4}\fig@in}
+    (\fig@out) (\fig@in)};}
+% `\fig@end` の `箱の名前/文字` を `\fig@name` と `\fig@text` に分ける。
+\newcommand{\fig@splitend}{\expandafter\fig@@splitend\fig@end//\@nil}
+\def\fig@@splitend#1/#2/#3\@nil{\def\fig@name{#1}\def\fig@text{#2}}
 
 %% ======== 凡例 ========
 % `\figlegend{スタイル/説明, ...}`: 図の左下 24bp 下に凡例を横並びで配置する。
@@ -494,7 +534,7 @@
     fig corner/.style={sharp corners},
     fig card/.style={draw=gray-300, line width=0.6bp},
     fig line/.append style={line cap=butt, line join=miter},
-    flow/.append style={-{Triangle[length=8bp, width=6.5bp]}},
+    flow/.append style={>={Triangle[length=8bp, width=6.5bp]}},
     milestone/.append style={sharp corners}}}
 
 \endinput
